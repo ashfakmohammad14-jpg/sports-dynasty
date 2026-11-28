@@ -670,6 +670,11 @@ def compute_team_multiscore(team_name: str, innings_data: Dict[str, Any], raw_c_
         inn = innings_data[k]
         inn_team = str(inn.get("teamName", inn.get("team", ""))).strip()
         if is_team_match(team_name, inn_team):
+            tot = str(inn.get("total") or inn.get("runs") or "").strip()
+            # If total is 0/0 (X ov) or 0 (X ov) with overs >= 0.2, it is impossible fielding score, do not append!
+            m_zero = re.match(r'^\s*0(?:\s*/\s*0)?\s*(?:\(\s*([\d\.]+)\s*(?:ov|overs)?\s*\))?\s*$', tot, flags=re.I)
+            if m_zero and float(m_zero.group(1) or 0) >= 0.2:
+                continue
             team_inns.append((k, inn))
             
     # If no innings or only 1 innings for this team, return official clean_raw score
@@ -2778,12 +2783,19 @@ class ESPNClient:
 
         def resolve_competitor_for_innings(inn_num_val: str, pbp_items: List[Dict[str, Any]]) -> tuple[Optional[Dict[str, Any]], str]:
             inn_int = int(inn_num_val)
-            # Priority 1: Match competitor whose linescores contain this period
+            # Priority 1: Match competitor whose linescores contain this period AND isBatting is True!
             if comps_raw:
                 for c in comps_raw:
                     for ls in c.get("linescores", []):
-                        if int(ls.get("period", 0)) == inn_int:
+                        if int(ls.get("period", 0)) == inn_int and ls.get("isBatting") is True:
                             return c, c.get("team", {}).get("displayName", "")
+                
+                # Priority 1b: Competitor whose linescore for this period has runs > 0 or wickets > 0 (and isBatting is not False)
+                for c in comps_raw:
+                    for ls in c.get("linescores", []):
+                        if int(ls.get("period", 0)) == inn_int and ls.get("isBatting") is not False:
+                            if (ls.get("runs") is not None and int(ls.get("runs", 0)) > 0) or (ls.get("wickets") is not None and int(ls.get("wickets", 0)) > 0):
+                                return c, c.get("team", {}).get("displayName", "")
 
             # Priority 2: In play-by-play items, check batting team ID or name frequency
             team_counts = {}
@@ -2838,8 +2850,13 @@ class ESPNClient:
 
                 if first_bat_comp:
                     second_bat_comp = c1 if first_bat_comp is c0 else c0
-                    target_comp = first_bat_comp if inn_int == 1 else second_bat_comp
+                    target_comp = first_bat_comp if (inn_int % 2 == 1) else second_bat_comp
                     return target_comp, target_comp.get("team", {}).get("displayName", "")
+
+            # Priority 5: Alternating innings in a match
+            if comps_raw and len(comps_raw) >= 2:
+                target_comp = comps_raw[0] if (inn_int % 2 == 1) else comps_raw[1]
+                return target_comp, target_comp.get("team", {}).get("displayName", "")
 
             return None, ""
 
@@ -3006,7 +3023,7 @@ class ESPNClient:
             # Check official competitor score & linescore for this team to ensure accurate totals
             if comp_for_inn:
                 linescores = comp_for_inn.get("linescores", [])
-                bat_ls = next((ls for ls in linescores if ls.get("period") == int(inn_num)), None)
+                bat_ls = next((ls for ls in linescores if ls.get("period") == int(inn_num) and ls.get("isBatting") is not False), None)
                 if bat_ls:
                     r_ls = bat_ls.get("runs")
                     w_ls = bat_ls.get("wickets")

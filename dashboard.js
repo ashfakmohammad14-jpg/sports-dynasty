@@ -1658,8 +1658,9 @@ function resolveTeamScoreFromInnings(competitor, innings) {
         const innTeam = inn.teamName || inn.team || '';
         if (matchTeamNameOrAbbr(compName, compAbbr, innTeam)) {
             const tot = String(inn.total || inn.runs || '').trim();
-            if (tot && tot !== '-') {
-                parts.push(tot);
+            const cleanTot = cleanScoreString(tot);
+            if (cleanTot && cleanTot !== '-') {
+                parts.push(cleanTot);
             }
         }
     }

@@ -703,11 +703,41 @@ def normalize_competitor_score_from_raw(comp_dict: Dict[str, Any], is_test_match
     s = clean_event_competitor_score(raw_score, is_test_match)
     linescores = comp_dict.get("linescores", [])
     
+    # If linescores are present, check if this competitor has ever batted in the match
+    # Linescores where isBatting is False represent fielding/bowling periods for this team!
+    if linescores:
+        has_batting = any(
+            ls.get("isBatting") is True or 
+            (ls.get("isBatting") is not False and (
+                (ls.get("runs") is not None and int(ls.get("runs", 0)) > 0) or 
+                (ls.get("wickets") is not None and int(ls.get("wickets", 0)) > 0)
+            ))
+            for ls in linescores
+        )
+        if not has_batting:
+            return ""
+
+    # Discard scores like "0/0", "0", or "0/0 (8.5 ov)" if the team is not actively batting
+    if s:
+        m_zero = re.match(r'^\s*0(?:\s*/\s*0)?\s*(?:\(\s*([\d\.]+)\s*(?:ov|overs)?\s*\))?\s*$', s, flags=re.I)
+        if m_zero:
+            ov_val = float(m_zero.group(1)) if m_zero.group(1) else 0.0
+            if ov_val >= 0.2:
+                return ""
+            if not linescores:
+                return ""
+            has_active_bat = any(ls.get("isBatting") is True for ls in linescores)
+            if not has_active_bat:
+                return ""
+
     # If raw score has no runs or starts with "(" without runs e.g. "(86 ov)"
     if not s or not re.search(r'\d', s) or s.startswith("(") or (s and not re.match(r'^\d', s)):
         if linescores:
             parts = []
             for ls in linescores:
+                # Do NOT include fielding linescores (isBatting == False)
+                if ls.get("isBatting") is False:
+                    continue
                 r = ls.get("runs")
                 w = ls.get("wickets")
                 ov = ls.get("overs")
@@ -725,14 +755,15 @@ def normalize_competitor_score_from_raw(comp_dict: Dict[str, Any], is_test_match
         # If no batting runs exist for this team, they have not batted yet!
         return ""
     elif linescores and not is_test_match and "(" not in s and "ov" not in s.lower():
-        # Only append overs if team has actually scored runs
+        # Only append overs if team has actually scored runs and was batting
         if re.match(r'^\d', s.strip()):
-            bat_ls = next((ls for ls in linescores if ls.get("period") == 1 or (ls.get("runs") is not None and int(ls.get("runs", 0)) > 0)), linescores[0])
-            ov = bat_ls.get("overs")
-            r = bat_ls.get("runs")
-            if ov and str(ov) not in ["0", "0.0", ""] and (r is not None and int(r or 0) > 0):
-                ov_s = str(ov)[:-2] if str(ov).endswith('.0') else str(ov)
-                s = f"{s} ({ov_s} ov)"
+            bat_ls = next((ls for ls in linescores if ls.get("isBatting") is True or (ls.get("isBatting") is not False and (ls.get("runs") is not None and int(ls.get("runs", 0)) > 0))), None)
+            if bat_ls:
+                ov = bat_ls.get("overs")
+                r = bat_ls.get("runs")
+                if ov and str(ov) not in ["0", "0.0", ""] and (r is not None and int(r or 0) > 0):
+                    ov_s = str(ov)[:-2] if str(ov).endswith('.0') else str(ov)
+                    s = f"{s} ({ov_s} ov)"
     return s
 
 def clean_event_competitor_score(s: str, is_test_match: bool = False) -> str:
@@ -740,6 +771,10 @@ def clean_event_competitor_score(s: str, is_test_match: bool = False) -> str:
         return ""
     # If string is purely overs without any runs scored e.g. "(86 ov)", "(86.0 ov)", "86 ov"
     if re.search(r'(?:ov|overs)', str(s), flags=re.I) and not re.search(r'\d+\s*/\s*\d+', str(s)) and re.fullmatch(r'\s*\(?\s*\d+(?:\.\d+)?\s*(?:ov|overs)\s*\)?\s*', str(s), flags=re.I):
+        return ""
+    # Discard impossible 0/0 or 0 scores with opponent overs e.g. "0/0 (8.5 ov)" or "0 (8.5 ov)"
+    m_zero = re.match(r'^\s*0(?:\s*/\s*0)?\s*\(\s*([\d\.]+)\s*(?:ov|overs)?\s*\)\s*$', str(s), flags=re.I)
+    if m_zero and float(m_zero.group(1)) >= 0.2:
         return ""
     s = re.sub(r',\s*RR:\s*[\d\.]+', '', str(s), flags=re.I).strip()
     parts = s.split("&")
@@ -749,6 +784,10 @@ def clean_event_competitor_score(s: str, is_test_match: bool = False) -> str:
         p_str = p.strip()
         # Discard individual parts that are purely overs e.g. "(86 ov)"
         if re.search(r'(?:ov|overs)', p_str, flags=re.I) and not re.search(r'\d+\s*/\s*\d+', p_str) and re.fullmatch(r'\s*\(?\s*\d+(?:\.\d+)?\s*(?:ov|overs)\s*\)?\s*', p_str, flags=re.I):
+            continue
+        # Discard parts that are 0/0 with opponent overs e.g. "0/0 (8.5 ov)"
+        m_p_zero = re.match(r'^\s*0(?:\s*/\s*0)?\s*\(\s*([\d\.]+)\s*(?:ov|overs)?\s*\)\s*$', p_str, flags=re.I)
+        if m_p_zero and float(m_p_zero.group(1)) >= 0.2:
             continue
         if not is_last and is_test_match:
             p_str = re.sub(r'\s*\([^\)]*\)', '', p_str).strip()

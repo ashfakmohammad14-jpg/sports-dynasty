@@ -619,7 +619,8 @@ function isTeamCurrentlyBatting(competitor, data) {
     const isComp1 = (competitor.order === 1 || (data.competitors && data.competitors[0] === competitor));
     if (isComp1 && data.competitors && data.competitors.length > 1) {
         const otherScore = String(data.competitors[1].score || '').toLowerCase();
-        if (otherScore.includes('target') || otherScore.includes('ov')) {
+        const otherClean = cleanScoreString(otherScore);
+        if (otherClean && otherClean !== '-' && (otherScore.includes('target') || (!otherScore.startsWith('0/0') && !otherScore.startsWith('0 (') && otherScore.includes('ov')))) {
             return false;
         }
     }
@@ -1551,11 +1552,19 @@ function computeCRRFromScore(scoreStr) {
 }
 
 function cleanScoreString(str) {
-    if (!str || str === '-') return '-';
+    if (!str || str === '-' || str.toLowerCase() === 'yet to bat') return '-';
     let s = String(str).replace(/,\s*RR:\s*[\d\.]+/gi, '').trim();
     // If score string is purely overs without runs e.g. "(86 ov)", team has not batted yet!
-    if (/^\s*\(?\s*\d+(?:\.\d+)?\s*(?:ov|overs)\s*\)?\s*$/i.test(s) && !s.includes('/')) {
+    if (/^\s*\(?\s*\d+(?:\.\d+)?\s*(?:ov|overs)\s*\)?\s*$/i.test(s)) {
         return '-';
+    }
+    // Discard impossible 0/0 or 0 scores with opponent overs e.g. "0/0 (8.5 ov)" or "0 (8.5 ov)"
+    if (/^\s*0(?:\s*\/\s*0)?\s*(?:\(\s*[\d\.]+\s*(?:ov|overs)?\s*\))?\s*$/i.test(s)) {
+        const mOv = s.match(/\(\s*([\d\.]+)/);
+        const ovVal = mOv ? parseFloat(mOv[1]) : 0;
+        if (ovVal >= 0.2 || s.trim() === '0/0' || s.trim() === '0') {
+            return '-';
+        }
     }
     s = s.replace(/(\d+[\-/]\d+|\d+)\(/g, '$1 (');
     return s || '-';
@@ -1678,15 +1687,21 @@ function renderHeroBanner(data) {
         const c2Name = String(c2.name || 'Team 2');
         const c1Abbr = String(c1.abbr || 'TM1');
         const c2Abbr = String(c2.abbr || 'TM2');
-        let c1Score = String(c1.score || '');
-        let c2Score = String(c2.score || '');
+        let c1Score = cleanScoreString(c1.score || '');
+        if (c1Score === '-') c1Score = '';
+        let c2Score = cleanScoreString(c2.score || '');
+        if (c2Score === '-') c2Score = '';
 
         // Fallback: If score is missing or "-", resolve directly from scorecard innings
-        if ((!c1Score || c1Score === '-') && data.innings) {
+        if (!c1Score && data.innings) {
             c1Score = resolveTeamScoreFromInnings(c1, data.innings) || c1Score;
+            c1Score = cleanScoreString(c1Score);
+            if (c1Score === '-') c1Score = '';
         }
-        if ((!c2Score || c2Score === '-') && data.innings) {
+        if (!c2Score && data.innings) {
             c2Score = resolveTeamScoreFromInnings(c2, data.innings) || c2Score;
+            c2Score = cleanScoreString(c2Score);
+            if (c2Score === '-') c2Score = '';
         }
 
         // Hide Points Table tab for bilateral series (multi-team tournaments only)
@@ -1714,6 +1729,26 @@ function renderHeroBanner(data) {
         const statusDetail = String(data.statusDetail || 'LIVE');
         const isLive = data.state ? (data.state.toLowerCase() === 'in' || data.state.toLowerCase() === 'live') : false;
         const isCompleted = data.state ? (data.state.toLowerCase() === 'post' || data.state.toLowerCase() === 'final' || data.state.toLowerCase() === 'completed') : false;
+
+        const c1IsBatting = isTeamCurrentlyBatting(c1, data);
+        const c2IsBatting = !c1IsBatting ? isTeamCurrentlyBatting(c2, data) : false;
+
+        // Active innings protection:
+        // In 1st Innings of a live match, the fielding team has Yet to Bat and MUST NEVER show overs
+        if (isLive) {
+            const isFirstInningsActive = Boolean(
+                (data.currentInnings && String(data.currentInnings.inningsNumber) === '1') ||
+                (data.innings && Object.keys(data.innings).length <= 1 && c1IsBatting) ||
+                (statusDetail && /1st\s*inn/i.test(statusDetail) && c1IsBatting)
+            );
+            if (isFirstInningsActive) {
+                if (c1IsBatting && !c2IsBatting) {
+                    c2Score = '';
+                } else if (c2IsBatting && !c1IsBatting) {
+                    c1Score = '';
+                }
+            }
+        }
         const isUpcoming = Boolean(
             !isLive && !isCompleted && 
             (data.state === 'pre' || 
@@ -1797,8 +1832,6 @@ function renderHeroBanner(data) {
         let liveRRR = (chaseDetailInfo && chaseDetailInfo.rrr !== '-') ? chaseDetailInfo.rrr : "";
 
         // Determine active batting team for dynamic 3D Active Pod highlighting
-        const c1IsBatting = isTeamCurrentlyBatting(c1, data);
-        const c2IsBatting = !c1IsBatting ? isTeamCurrentlyBatting(c2, data) : false;
 
         const displayBadge = data.currentInnings && data.currentInnings.displayBadge ? String(data.currentInnings.displayBadge) : '';
 
@@ -4215,6 +4248,126 @@ window.triggerWicketCelebration = function() {
     }, 4500);
 };
 
+// -------------------------------------------------------------
+// OVER-END SCORE & WICKETS VOICE COMMENTARY ENGINE
+// Announces score, wickets, and over completion in female broadcast voice
+// -------------------------------------------------------------
+
+function getRunningInningsScoreDetails(data) {
+    if (!data) return null;
+    let teamName = '';
+    let runs = null;
+    let wickets = null;
+    let overs = null;
+    let rawScore = '';
+
+    // 1. Check data.innings
+    let activeInn = null;
+    if (data.innings && Object.keys(data.innings).length > 0) {
+        const innKeys = Object.keys(data.innings).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+        activeInn = data.innings[innKeys[innKeys.length - 1]];
+    }
+
+    // 2. Check competitors
+    let battingComp = null;
+    if (data.competitors && data.competitors.length >= 2) {
+        const c1 = data.competitors[0];
+        const c2 = data.competitors[1];
+        if (isTeamCurrentlyBatting(c1, data)) {
+            battingComp = c1;
+        } else if (isTeamCurrentlyBatting(c2, data)) {
+            battingComp = c2;
+        } else if (activeInn && activeInn.teamName) {
+            battingComp = matchTeamNameOrAbbr(c1.name, c1.abbr, activeInn.teamName) ? c1 : c2;
+        }
+    }
+
+    if (battingComp) {
+        teamName = battingComp.name || '';
+        rawScore = battingComp.score || '';
+    }
+    if (!teamName && activeInn && activeInn.teamName) {
+        teamName = activeInn.teamName;
+    }
+    if (!teamName && data.currentInnings && data.currentInnings.teamName) {
+        teamName = data.currentInnings.teamName;
+    }
+
+    // 3. Parse runs, wickets, overs
+    const scoreToParse = rawScore || (activeInn ? (activeInn.total || activeInn.runs || '') : '');
+    const scoreMatch = String(scoreToParse).match(/^(\d+)[\/\-](\d+)/);
+    if (scoreMatch) {
+        runs = parseInt(scoreMatch[1], 10);
+        wickets = parseInt(scoreMatch[2], 10);
+    } else {
+        const singleMatch = String(scoreToParse).match(/^(\d+)/);
+        if (singleMatch) runs = parseInt(singleMatch[1], 10);
+    }
+
+    const ovMatch = String(scoreToParse).match(/\((\d+(?:\.\d+)?)\s*ov/i);
+    if (ovMatch) {
+        overs = parseFloat(ovMatch[1]);
+    } else if (activeInn && activeInn.overs) {
+        overs = parseFloat(activeInn.overs);
+    }
+
+    if (activeInn) {
+        if (runs === null && activeInn.runs) runs = parseInt(activeInn.runs, 10);
+        if (wickets === null && activeInn.wickets) wickets = parseInt(activeInn.wickets, 10);
+        if (overs === null && activeInn.overs) overs = parseFloat(activeInn.overs);
+    }
+
+    return {
+        teamName: teamName || 'Batting team',
+        runs: runs !== null ? runs : 0,
+        wickets: wickets !== null ? wickets : 0,
+        overs: overs !== null ? overs : 0,
+        rawScore: scoreToParse
+    };
+}
+
+function showOverScoreToast(phrase) {
+    let existing = document.getElementById('tv-overscore-toast');
+    if (existing) existing.remove();
+    const toast = document.createElement('div');
+    toast.id = 'tv-overscore-toast';
+    toast.className = 'fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-slate-900/95 border border-sky-500/60 shadow-2xl text-sky-300 font-mono text-xs sm:text-sm font-bold flex items-center gap-2 pointer-events-none transition-all duration-300';
+    toast.innerHTML = `<span>🎙️</span><span>${phrase}</span>`;
+    document.body.appendChild(toast);
+    setTimeout(() => {
+        if (toast && toast.parentNode) toast.remove();
+    }, 4500);
+}
+
+window.announceOverSummary = function(data, explicitOverNum, isManualTest = false) {
+    if (!tvSoundEnabled && !isManualTest) return;
+    const matchData = data || appState.currentMatchData;
+    if (!matchData) return;
+
+    const details = getRunningInningsScoreDetails(matchData);
+    if (!details) return;
+
+    const ovNum = explicitOverNum !== undefined ? explicitOverNum : Math.max(1, Math.floor(details.overs || 1));
+    const team = details.teamName;
+    const runs = details.runs;
+    const wkts = details.wickets;
+
+    let wktPhrase = '';
+    if (wkts === 0) {
+        wktPhrase = 'for no loss';
+    } else if (wkts === 1) {
+        wktPhrase = 'for 1';
+    } else {
+        wktPhrase = `for ${wkts}`;
+    }
+
+    // Natural TV broadcast commentary e.g. "End of over 8. India are 65 for 2."
+    const phrase = `End of over ${ovNum}. ${team} are ${runs} ${wktPhrase}.`;
+
+    speakFemaleVoice(phrase);
+    showOverScoreToast(phrase);
+};
+
 // TV STREAM OVERLAY MODE (Broadcast Studio Graphics)
 // -------------------------------------------------------------
 
@@ -4283,13 +4436,19 @@ function renderTvStreamTab(data) {
         const c1Abbr = String(c1.abbr || 'TM1');
         const c2Abbr = String(c2.abbr || 'TM2');
 
-        let c1Score = String(c1.score || '');
-        let c2Score = String(c2.score || '');
-        if ((!c1Score || c1Score === '-') && data.innings) {
+        let c1Score = cleanScoreString(c1.score || '');
+        if (c1Score === '-') c1Score = '';
+        let c2Score = cleanScoreString(c2.score || '');
+        if (c2Score === '-') c2Score = '';
+        if (!c1Score && data.innings) {
             c1Score = resolveTeamScoreFromInnings(c1, data.innings) || c1Score;
+            c1Score = cleanScoreString(c1Score);
+            if (c1Score === '-') c1Score = '';
         }
-        if ((!c2Score || c2Score === '-') && data.innings) {
+        if (!c2Score && data.innings) {
             c2Score = resolveTeamScoreFromInnings(c2, data.innings) || c2Score;
+            c2Score = cleanScoreString(c2Score);
+            if (c2Score === '-') c2Score = '';
         }
 
         const isLive = data.state ? (data.state.toLowerCase() === 'in' || data.state.toLowerCase() === 'live') : false;
@@ -4298,6 +4457,23 @@ function renderTvStreamTab(data) {
 
         const c1IsBatting = isTeamCurrentlyBatting(c1, data);
         const c2IsBatting = !c1IsBatting ? isTeamCurrentlyBatting(c2, data) : false;
+
+        // Active innings protection:
+        // In 1st Innings of a live match, the fielding team has Yet to Bat and MUST NEVER show overs
+        if (isLive) {
+            const isFirstInningsActive = Boolean(
+                (data.currentInnings && String(data.currentInnings.inningsNumber) === '1') ||
+                (data.innings && Object.keys(data.innings).length <= 1 && c1IsBatting) ||
+                (statusDetail && /1st\s*inn/i.test(statusDetail) && c1IsBatting)
+            );
+            if (isFirstInningsActive) {
+                if (c1IsBatting && !c2IsBatting) {
+                    c2Score = '';
+                } else if (c2IsBatting && !c1IsBatting) {
+                    c1Score = '';
+                }
+            }
+        }
 
         const crease = data.liveCrease || {};
         let currentCRR = String(data.crr || (crease ? crease.crr : '') || '');
@@ -4653,6 +4829,10 @@ function renderTvStreamTab(data) {
                             <span>⚡</span>
                             <span>WICKET</span>
                         </button>
+                        <button onclick="window.announceOverSummary(null, undefined, true)" class="tv-cheer-btn px-2.5 py-1 rounded-lg font-mono text-[11px] font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs bg-sky-500/20 border border-sky-500/40 text-sky-300 hover:bg-sky-500/40" title="Voice Announcement of Running Innings Score & Wickets after Over">
+                            <span>🎙️</span>
+                            <span>OVER SCORE</span>
+                        </button>
                         <button onclick="window.toggleTvAudio()" class="tv-audio-toggle-btn px-2.5 py-1 rounded-lg font-mono text-[11px] font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs ${tvSoundEnabled ? 'bg-amber-500/20 border border-amber-500/40 text-amber-300' : 'bg-rose-500/20 border border-rose-500/40 text-rose-300'}" title="Toggle Female Commentary Voice & Crowd Cheering">
                             <span>${tvSoundEnabled ? '🔊' : '🔇'}</span>
                             <span>${tvSoundEnabled ? 'VOICE: ON' : 'VOICE: OFF'}</span>
@@ -4715,12 +4895,43 @@ function renderTvStreamTab(data) {
                     } else if (window._lastCelebratedBallSig !== ballSig) {
                         window._lastCelebratedBallSig = ballSig;
                         const bUpper = ballSym.toUpperCase();
+                        let ballCelebrationDelay = 0;
                         if (ballSym === '4') {
                             window.triggerCheerleaderCelebration('four');
+                            ballCelebrationDelay = 3200;
                         } else if (ballSym === '6') {
                             window.triggerCheerleaderCelebration('six');
+                            ballCelebrationDelay = 3500;
                         } else if (bUpper === 'W' || (bUpper.includes('W') && !bUpper.includes('WD')) || latestBall.isWicket) {
                             window.triggerWicketCelebration();
+                            ballCelebrationDelay = 3200;
+                        }
+
+                        // Auto-voice announcement of running innings score & wickets after each over completes
+                        try {
+                            const innScoreDetails = getRunningInningsScoreDetails(data);
+                            const currentOverNum = (latestOver && latestOver.overNumber !== undefined) ? parseInt(latestOver.overNumber, 10) : (innScoreDetails ? Math.floor(innScoreDetails.overs) : 0);
+
+                            // Count legal deliveries in this over
+                            const legalBalls = balls.filter(b => {
+                                const s = String(b.symbol || b.text || '').toLowerCase().trim();
+                                return s !== 'wd' && s !== 'nb' && !s.includes('wd') && !s.includes('wide') && !s.includes('nb');
+                            }).length;
+
+                            const isOverCompleted = (legalBalls >= 6) || (innScoreDetails && innScoreDetails.overs > 0 && (innScoreDetails.overs % 1 === 0));
+
+                            if (isOverCompleted && currentOverNum > 0) {
+                                const overSig = `${data.id || data.eventId || 'match'}_ov${currentOverNum}`;
+                                if (window._lastAnnouncedOverSig !== overSig) {
+                                    window._lastAnnouncedOverSig = overSig;
+                                    const delay = ballCelebrationDelay > 0 ? (ballCelebrationDelay + 400) : 800;
+                                    setTimeout(() => {
+                                        window.announceOverSummary(data, currentOverNum);
+                                    }, delay);
+                                }
+                            }
+                        } catch(ove) {
+                            console.warn("Over announcement check error:", ove);
                         }
                     }
                 }

@@ -3860,8 +3860,12 @@ function renderCommentaryTab(data) {
 function getRealCheerleaderHtml(isRight = false, type = 'four') {
     const stageSideClass = isRight ? 'cheer-stage-right' : 'cheer-stage-left';
     const danceClass = isRight ? 'dance-3d-right' : 'dance-3d-left';
-    const primarySrc = isRight ? '/static/images/cheerleader_dance_2.webp?v=15.0.0' : '/static/images/cheerleader_dance_1.webp?v=15.0.0';
-    const fallbackSrc = isRight ? '/images/cheerleader_dance_2.webp?v=15.0.0' : '/images/cheerleader_dance_1.webp?v=15.0.0';
+    const glowClass = type === 'wicket' 
+        ? 'cheer-glow-wicket' 
+        : (isRight ? 'cheer-glow-orange' : 'cheer-glow-blue');
+    const primarySrc = isRight ? '/static/images/cheerleader_ref_orange.webp?v=19.0.0' : '/static/images/cheerleader_ref_blue.webp?v=19.0.0';
+    const fallbackSrc = isRight ? '/images/cheerleader_ref_orange.webp?v=19.0.0' : '/images/cheerleader_ref_blue.webp?v=19.0.0';
+    const tertiarySrc = isRight ? '/static/images/cheerleader_dance_2.webp?v=19.0.0' : '/static/images/cheerleader_dance_1.webp?v=19.0.0';
 
     return `
     <div class="tv-3d-cheerleader-stage ${stageSideClass}">
@@ -3869,13 +3873,13 @@ function getRealCheerleaderHtml(isRight = false, type = 'four') {
         <div class="tv-3d-cheerleader-body ${danceClass}">
             <img 
                 src="${primarySrc}" 
-                alt="3D IPL Cricket Cheerleader Dancing" 
-                class="tv-3d-cheer-img" 
-                onerror="if(this.src!=='${fallbackSrc}'){this.src='${fallbackSrc}';}"
+                alt="3D Real Cricket Cheerleader Dancing" 
+                class="tv-3d-cheer-img ${glowClass}" 
+                onerror="if(this.src!=='${fallbackSrc}'){this.src='${fallbackSrc}';}else if(this.src!=='${tertiarySrc}'){this.src='${tertiarySrc}';}"
             />
         </div>
         <!-- 3D Stadium Floor Platform with Pulsing LED Ring & Ground Shadow -->
-        <div class="tv-3d-podium-platform">
+        <div class="tv-3d-podium-platform ${type === 'wicket' ? 'podium-wicket' : ''}">
             <div class="tv-3d-podium-ring"></div>
             <div class="tv-3d-podium-shadow"></div>
         </div>
@@ -3883,7 +3887,7 @@ function getRealCheerleaderHtml(isRight = false, type = 'four') {
     `;
 }
 
-function initConfettiParticles(isSix) {
+function initConfettiParticles(type = 'four') {
     const canvas = document.getElementById('tv-confetti-canvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -3892,9 +3896,14 @@ function initConfettiParticles(isSix) {
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
 
-    const colors = isSix 
-        ? ['#ec4899', '#f43f5e', '#a855f7', '#fbbf24', '#ffffff', '#38bdf8']
-        : ['#00ff88', '#10b981', '#fde047', '#38bdf8', '#ffffff', '#f59e0b'];
+    const isSix = type === 'six' || type === true;
+    const isWicket = type === 'wicket';
+
+    const colors = isWicket
+        ? ['#ef4444', '#f97316', '#fbbf24', '#ffffff', '#dc2626', '#b91c1c']
+        : (isSix 
+            ? ['#ec4899', '#f43f5e', '#a855f7', '#fbbf24', '#ffffff', '#38bdf8']
+            : ['#00ff88', '#10b981', '#fde047', '#38bdf8', '#ffffff', '#f59e0b']);
 
     const particles = [];
     const particleCount = 100;
@@ -4188,7 +4197,7 @@ window.triggerCheerleaderCelebration = function(type = 'four') {
     `;
 
     document.body.insertAdjacentHTML('beforeend', overlayHtml);
-    initConfettiParticles(isSix);
+    initConfettiParticles(type);
     playTvEventAudio(type);
 
     if (window._cheerTimer) clearTimeout(window._cheerTimer);
@@ -4213,6 +4222,10 @@ window.triggerWicketCelebration = function() {
             <div class="tv-spotlight tv-spotlight-right" style="background: radial-gradient(ellipse at top, rgba(249, 115, 22, 0.45) 0%, transparent 80%);"></div>
 
             <div class="tv-cheer-stage" onclick="event.stopPropagation();">
+                <!-- Left 3D Cheerleader Dancing on Wicket -->
+                ${getRealCheerleaderHtml(false, 'wicket')}
+
+                <!-- Center Dismissal Banner -->
                 <div class="tv-cheer-banner banner-wicket">
                     <div class="flex items-center justify-center gap-2 mb-2">
                         <span class="text-[10px] sm:text-xs font-mono font-black uppercase tracking-widest text-rose-300 bg-black/50 px-3 py-1 rounded-full border border-rose-500/40">
@@ -4231,12 +4244,15 @@ window.triggerWicketCelebration = function() {
                         </button>
                     </div>
                 </div>
+
+                <!-- Right 3D Cheerleader Dancing on Wicket -->
+                ${getRealCheerleaderHtml(true, 'wicket')}
             </div>
         </div>
     `;
 
     document.body.insertAdjacentHTML('beforeend', overlayHtml);
-    initConfettiParticles(false);
+    initConfettiParticles('wicket');
     playTvEventAudio('wicket');
 
     if (window._cheerTimer) clearTimeout(window._cheerTimer);

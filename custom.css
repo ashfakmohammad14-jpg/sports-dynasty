@@ -991,14 +991,25 @@ SPORTS DYNASTY - TV BROADCAST STREAM OVERLAY STYLES
 .tv-cheer-stage {
     position: relative;
     z-index: 10;
-    width: 95%;
-    max-width: 960px;
+    width: 96%;
+    max-width: 1040px;
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: flex-end;
-    justify-content: space-around;
-    padding: 1.5rem 1rem;
+    justify-content: center;
+    gap: 0.65rem 0.75rem;
+    padding: 0.75rem 0.5rem;
     pointer-events: auto;
+}
+
+@media (min-width: 640px) {
+    .tv-cheer-stage {
+        flex-wrap: nowrap;
+        justify-content: space-around;
+        gap: 1rem;
+        padding: 1.5rem 1rem;
+    }
 }
 
 /* Stadium Spotlight Beams */
@@ -1090,13 +1101,25 @@ SPORTS DYNASTY - TV BROADCAST STREAM OVERLAY STYLES
     position: relative;
     z-index: 20;
     text-align: center;
-    padding: 1.5rem 2rem;
+    padding: 1rem 1.25rem;
     border-radius: 1.5rem;
     box-shadow: 0 15px 50px rgba(0, 0, 0, 0.7);
     animation: bannerPopIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-    max-width: 480px;
-    margin: 0 0.5rem;
+    width: 96%;
+    max-width: 380px;
+    margin: 0 auto;
     align-self: center;
+    order: 1;
+}
+
+@media (min-width: 640px) {
+    .tv-cheer-banner {
+        order: 2;
+        width: auto;
+        max-width: 460px;
+        padding: 1.5rem 2rem;
+        margin: 0 0.5rem;
+    }
 }
 
 .tv-cheer-banner.banner-four {
@@ -1206,11 +1229,22 @@ SPORTS DYNASTY - TV BROADCAST STREAM OVERLAY STYLES
 }
 
 .cheer-stage-left {
-    transform: perspective(1000px) rotateY(14deg);
+    transform: perspective(1000px) rotateY(12deg);
+    order: 2;
 }
 
 .cheer-stage-right {
-    transform: perspective(1000px) rotateY(-14deg);
+    transform: perspective(1000px) rotateY(-12deg);
+    order: 3;
+}
+
+@media (min-width: 640px) {
+    .cheer-stage-left {
+        order: 1;
+    }
+    .cheer-stage-right {
+        order: 3;
+    }
 }
 
 .tv-3d-cheerleader-body {
@@ -1222,9 +1256,9 @@ SPORTS DYNASTY - TV BROADCAST STREAM OVERLAY STYLES
 
 .tv-real-cheerleader-img,
 .tv-3d-cheer-img {
-    height: 260px;
+    height: 195px;
     width: auto;
-    max-width: 280px;
+    max-width: 44vw;
     object-fit: contain;
     filter: drop-shadow(0 15px 30px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 35px rgba(251, 191, 36, 0.65));
     transform-origin: bottom center;
@@ -1234,8 +1268,8 @@ SPORTS DYNASTY - TV BROADCAST STREAM OVERLAY STYLES
 @media (min-width: 640px) {
     .tv-real-cheerleader-img,
     .tv-3d-cheer-img {
-        height: 380px;
-        max-width: 360px;
+        height: 360px;
+        max-width: 340px;
     }
 }
 
@@ -1309,9 +1343,9 @@ SPORTS DYNASTY - TV BROADCAST STREAM OVERLAY STYLES
 /* 3D Stage Podium Platform with Pulsing LED Ring */
 .tv-3d-podium-platform {
     position: relative;
-    width: 170px;
-    height: 38px;
-    margin-top: -24px;
+    width: 135px;
+    height: 28px;
+    margin-top: -18px;
     perspective: 600px;
     z-index: 1;
 }

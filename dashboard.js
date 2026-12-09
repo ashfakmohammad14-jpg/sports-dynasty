@@ -4576,30 +4576,69 @@ function renderTvStreamTab(data) {
             const t1Name = wp.team1?.shortName || wp.team1?.name || c1Abbr;
             const t2Name = wp.team2?.shortName || wp.team2?.name || c2Abbr;
             winProbHtml = `
-                <div class="flex items-center gap-2 w-full max-w-xs sm:max-w-md">
-                    <span class="text-[10px] font-mono font-bold text-slate-300 uppercase">${t1Name} ${p1}%</span>
-                    <div class="flex-1 h-2 rounded-full overflow-hidden bg-slate-800 flex border border-emerald-500/30">
-                        <div class="bg-gradient-to-r from-emerald-500 to-[#00ff88]" style="width: ${p1}%;"></div>
-                        <div class="bg-gradient-to-r from-indigo-500 to-sky-400" style="width: ${p2}%;"></div>
+                <div class="flex items-center gap-3 w-full max-w-md sm:max-w-lg">
+                    <span class="text-xs sm:text-sm font-black text-white uppercase tracking-wide">${t1Name} ${p1}%</span>
+                    <div class="flex-1 h-3 rounded-full overflow-hidden bg-slate-900 flex border border-white/30 shadow-inner">
+                        <div class="bg-gradient-to-r from-blue-500 to-cyan-400" style="width: ${p1}%;"></div>
+                        <div class="bg-gradient-to-r from-rose-500 to-red-600" style="width: ${p2}%;"></div>
                     </div>
-                    <span class="text-[10px] font-mono font-bold text-slate-300 uppercase">${p2}% ${t2Name}</span>
+                    <span class="text-xs sm:text-sm font-black text-white uppercase tracking-wide">${p2}% ${t2Name}</span>
                 </div>
             `;
         }
 
-        // Center situation ticker
-        let centerSituation = '';
-        if (isLive && chaseTvInfo && chaseTvInfo.isChase && chaseTvInfo.runsNeeded > 0) {
-            centerSituation = `<span class="text-amber-300 font-mono font-black animate-pulse uppercase">2ND INNINGS • ${escapeQuotes(chaseTvInfo.chasingTeam)} NEED ${chaseTvInfo.runsNeeded} RUNS IN ${chaseTvInfo.ballsLeft} BALLS ${liveRRR ? `(RRR ${liveRRR})` : ''}</span>`;
-        } else if (isLive && c1IsBatting) {
-            centerSituation = `<span class="text-[#00ff88] font-mono font-black">1ST INNINGS • ${c1Abbr} BATTING (CRR ${currentCRR})</span>`;
-        } else if (isLive && c2IsBatting) {
-            centerSituation = `<span class="text-[#00ff88] font-mono font-black">2ND INNINGS • ${c2Abbr} BATTING (CRR ${currentCRR})</span>`;
-        } else {
-            centerSituation = `<span class="text-emerald-300 font-bold">${escapeQuotes(data.statusDetail || data.leadSummary || 'Live Match')}</span>`;
+        // Helper: Split score like "40/1 (4/20 ov)" into giant broadcast score & yellow overs label
+        function splitBroadcastScore(rawScore) {
+            const s = String(rawScore || '').trim();
+            if (!s || /^yet\s*to\s*bat$/i.test(s) || s === '-') {
+                return { main: 'YET TO BAT', overs: '', hasScore: false };
+            }
+            const m = s.match(/^(.*?)\s*\(([^)]*ov[^)]*)\)\s*$/i);
+            if (m) {
+                const mainPart = m[1].trim();
+                const ovPart = m[2].replace(/\s*ov(?:ers?)?$/i, '').trim();
+                return {
+                    main: mainPart,
+                    overs: `${ovPart.toUpperCase()} OVERS`,
+                    hasScore: true
+                };
+            }
+            return { main: s, overs: '', hasScore: true };
         }
 
-        // Batters on Crease
+        const c1Split = splitBroadcastScore(c1Score);
+        const c2Split = splitBroadcastScore(c2Score);
+
+        // Center Box Status Text
+        let centerBoxTop = isLive ? 'LIVE' : (isCompleted ? 'RESULT' : 'MATCH');
+        let centerBoxMain = 'OVER';
+        if (isCompleted) {
+            centerBoxMain = 'FINAL';
+        } else if (isLive) {
+            if (chaseTvInfo && chaseTvInfo.isChase) {
+                centerBoxTop = '2ND INN';
+                centerBoxMain = targetVal ? `TGT ${targetVal}` : 'CHASE';
+            } else if (c1IsBatting) {
+                centerBoxTop = '1ST INN';
+                centerBoxMain = `${c1Abbr} BAT`;
+            } else if (c2IsBatting) {
+                centerBoxTop = '2ND INN';
+                centerBoxMain = `${c2Abbr} BAT`;
+            }
+        }
+
+        // Right-side Headline Equation in Purple Telemetry Bar
+        let headlineEquation = '';
+        if (isLive && chaseTvInfo && chaseTvInfo.isChase && chaseTvInfo.runsNeeded > 0) {
+            headlineEquation = `${escapeQuotes(chaseTvInfo.chasingTeam)} NEED <span class="text-[#fde047]">${chaseTvInfo.runsNeeded}</span> RUNS IN <span class="text-[#fde047]">${chaseTvInfo.ballsLeft}</span> BALLS`;
+        } else if (isLive && (c1IsBatting || c2IsBatting)) {
+            const activeAb = c1IsBatting ? c1Abbr : c2Abbr;
+            headlineEquation = `${activeAb} BATTING ${projectedScore !== '-' ? `• PR. SCORE <span class="text-[#fde047]">${projectedScore}</span>` : ''}`;
+        } else {
+            headlineEquation = escapeQuotes(data.leadSummary || data.statusDetail || 'LIVE CRICKET BROADCAST');
+        }
+
+        // Batters on Crease (Reference Giant Card Style)
         const batters = crease.batters || [];
         const bw = crease.activeBowler || crease.bowler || (crease.bowlers && crease.bowlers[0]);
         const matchKey = `${data.leagueId}_${data.matchId}`;
@@ -4608,7 +4647,7 @@ function renderTvStreamTab(data) {
         let battersCardsHtml = '';
         if (batters.length === 0) {
             battersCardsHtml = `
-                <div class="col-span-1 md:col-span-2 tv-player-card p-4 flex items-center justify-center text-slate-400 text-xs italic">
+                <div class="col-span-1 lg:col-span-2 tv-player-card p-5 flex items-center justify-center text-slate-200 text-base sm:text-lg font-bold italic">
                     <span>Innings break / Pre-match interval (Batters will appear when play resumes)</span>
                 </div>
             `;
@@ -4616,129 +4655,128 @@ function renderTvStreamTab(data) {
             battersCardsHtml = batters.slice(0, 2).map((b, idx) => {
                 const isFacing = (idx === strikerIndex);
                 const sr = (b.strikeRate && b.strikeRate !== '0.00' && b.strikeRate !== 0) ? b.strikeRate : computeStrikeRate(b.runs, b.balls);
-                const cleanBName = b.name.replace(/\s*\([^\)]*\)/g, '').trim();
+                const cleanBName = b.name.replace(/\s*\([^\)]*\)/g, '').trim().toUpperCase();
                 const photoUrl = b.headshot || 'https://a.espncdn.com/i/headshots/cricket/players/default-player-logo-500.png';
 
                 return `
-                    <div class="tv-player-card p-3 sm:p-4 flex flex-col justify-between ${isFacing ? 'strike-active' : ''} relative overflow-hidden group">
-                        <div class="flex items-center justify-between gap-2 border-b border-emerald-500/20 pb-2 mb-2">
-                            <div class="flex items-center gap-1.5 font-mono">
-                                <span class="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded ${isFacing ? 'bg-[#00ff88]/20 text-[#00ff88] border border-[#00ff88]/50' : 'bg-slate-700/60 text-slate-300'}">BATTER</span>
-                                ${isFacing ? `
-                                    <span class="flex items-center gap-1 text-[9px] font-black text-[#00ff88] bg-[#00ff88]/20 px-1.5 py-0.5 rounded border border-[#00ff88]/40 animate-pulse">
-                                        <i data-lucide="zap" class="w-3 h-3 text-[#00ff88]"></i> STRIKE
-                                    </span>
-                                ` : ''}
-                            </div>
-                            <span class="text-[10px] font-mono text-emerald-400 font-bold">SR: ${sr}</span>
+                    <div class="tv-player-card flex flex-col justify-between ${isFacing ? 'strike-active' : ''} relative overflow-hidden">
+                        <!-- Top Role Pill -->
+                        <div class="flex items-center justify-between px-3 pt-2.5">
+                            ${isFacing ? `
+                                <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider text-slate-950 bg-[#fde047] px-2.5 py-0.5 rounded shadow">
+                                    ⚡ ON STRIKE
+                                </span>
+                            ` : '<span></span>'}
+                            <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider bg-slate-950/90 text-white px-3 py-0.5 rounded border border-white/35 shadow">
+                                BATSMAN 🏏
+                            </span>
                         </div>
 
-                        <div class="flex items-center gap-3">
+                        <!-- Main Portrait + Name + Giant Score -->
+                        <div class="flex items-center gap-3.5 px-3.5 py-2.5">
                             <div class="relative shrink-0">
-                                <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden ${isFacing ? 'ring-2 ring-[#00ff88] shadow-[0_0_16px_rgba(0,255,136,0.6)]' : 'ring-1 ring-slate-600'} bg-dark-900 flex items-center justify-center">
+                                <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden ${isFacing ? 'ring-3 ring-[#fde047] shadow-[0_0_20px_rgba(253,224,71,0.65)]' : 'ring-2 ring-sky-400/60'} bg-slate-900 flex items-center justify-center">
                                     <img src="${photoUrl}" alt="${cleanBName}" class="w-full h-full object-cover object-top" onerror="this.src='https://a.espncdn.com/i/headshots/cricket/players/default-player-logo-500.png';">
                                 </div>
-                                ${isFacing ? '<span class="absolute -bottom-1 -right-1 text-xs">🏏</span>' : ''}
                             </div>
                             <div class="min-w-0 flex-1">
-                                <h4 class="font-black text-sm sm:text-base text-white truncate tracking-tight">${cleanBName}</h4>
-                                <div class="flex items-baseline gap-1 mt-0.5">
-                                    <span class="text-3xl sm:text-4xl font-black font-mono ${isFacing ? 'text-[#00ff88] drop-shadow-[0_0_12px_rgba(0,255,136,0.5)]' : 'text-white'} leading-none">${b.runs}</span>
-                                    <span class="text-xs sm:text-sm font-mono text-slate-400 font-bold">(${b.balls}b)</span>
+                                <h4 class="font-black text-lg sm:text-xl lg:text-2xl text-white uppercase truncate tracking-tight leading-tight drop-shadow">${cleanBName}</h4>
+                                <div class="flex items-baseline gap-2 mt-1">
+                                    <span class="text-4xl sm:text-5xl font-black text-[#fde047] drop-shadow-[0_2px_10px_rgba(253,224,71,0.45)] leading-none">${b.runs}</span>
+                                    <span class="text-xl sm:text-3xl font-black text-white leading-none">(${b.balls})</span>
+                                    ${isFacing ? '<span class="text-xl sm:text-2xl ml-1 drop-shadow">🏏</span>' : ''}
                                 </div>
                             </div>
                         </div>
 
-                        <div class="grid grid-cols-2 gap-2 mt-3 pt-2 border-t border-emerald-500/20 text-center font-mono">
-                            <div class="bg-black/30 rounded-lg py-1 px-2 border border-emerald-500/10">
-                                <span class="text-[9px] text-slate-400 uppercase tracking-widest block font-bold">Fours (4s)</span>
-                                <span class="text-xs sm:text-sm font-black text-emerald-400">${b.fours || 0}</span>
-                            </div>
-                            <div class="bg-black/30 rounded-lg py-1 px-2 border border-emerald-500/10">
-                                <span class="text-[9px] text-slate-400 uppercase tracking-widest block font-bold">Sixes (6s)</span>
-                                <span class="text-xs sm:text-sm font-black text-amber-400">${b.sixes || 0}</span>
-                            </div>
+                        <!-- High-Contrast White Bottom Stat Strip -->
+                        <div class="tv-pro-stat-strip px-3 py-1.5 flex items-center justify-around text-sm sm:text-base lg:text-lg font-black uppercase tracking-tight">
+                            <span>4S: <span class="text-blue-700">${b.fours || 0}</span></span>
+                            <span class="text-slate-300">|</span>
+                            <span>6S: <span class="text-purple-700">${b.sixes || 0}</span></span>
+                            <span class="text-slate-300">|</span>
+                            <span>SR: <span class="text-slate-950">${sr}</span></span>
                         </div>
                     </div>
                 `;
             }).join('');
         }
 
-        // Active Bowler Card
+        // Active Bowler Card (Reference Giant Card Style)
         let bowlerCardHtml = '';
         if (!bw) {
             bowlerCardHtml = `
-                <div class="tv-player-card p-4 flex items-center justify-center text-slate-400 text-xs italic">
+                <div class="tv-player-card bowler-active p-5 flex items-center justify-center text-slate-200 text-base sm:text-lg font-bold italic">
                     <span>No active bowler registered currently.</span>
                 </div>
             `;
         } else {
-            const cleanBwName = bw.name.replace(/\s*\([^\)]*\)/g, '').trim();
+            const cleanBwName = bw.name.replace(/\s*\([^\)]*\)/g, '').trim().toUpperCase();
             const bwPhotoUrl = bw.headshot || 'https://a.espncdn.com/i/headshots/cricket/players/default-player-logo-500.png';
             const econ = (bw.economy && bw.economy !== '0.00' && bw.economy !== '0') ? bw.economy : computeEconomy(bw.overs, bw.runs);
 
             bowlerCardHtml = `
-                <div class="tv-player-card bowler-active p-3 sm:p-4 flex flex-col justify-between relative overflow-hidden">
-                    <div class="flex items-center justify-between gap-2 border-b border-amber-500/20 pb-2 mb-2">
-                        <div class="flex items-center gap-1.5 font-mono">
-                            <span class="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/50">BOWLER</span>
-                            <span class="flex items-center gap-1 text-[9px] font-black text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded border border-amber-500/40">
-                                <i data-lucide="circle-dot" class="w-3 h-3 text-amber-400 animate-spin"></i> ACTIVE
-                            </span>
-                        </div>
-                        <span class="text-[10px] font-mono text-amber-300 font-bold">ECON: ${econ}</span>
+                <div class="tv-player-card bowler-active flex flex-col justify-between relative overflow-hidden">
+                    <!-- Top Role Pill -->
+                    <div class="flex items-center justify-between px-3 pt-2.5">
+                        <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider text-white bg-rose-600 px-2.5 py-0.5 rounded shadow">
+                            🔴 BOWLING
+                        </span>
+                        <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider bg-slate-950/90 text-white px-3 py-0.5 rounded border border-white/35 shadow">
+                            BOWLER ⚾
+                        </span>
                     </div>
 
-                    <div class="flex items-center gap-3">
+                    <!-- Main Portrait + Name + Giant Figures -->
+                    <div class="flex items-center gap-3.5 px-3.5 py-2.5">
                         <div class="relative shrink-0">
-                            <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden ring-2 ring-amber-400 shadow-[0_0_16px_rgba(245,158,11,0.5)] bg-dark-900 flex items-center justify-center">
+                            <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden ring-3 ring-rose-400 shadow-[0_0_20px_rgba(244,63,94,0.55)] bg-slate-900 flex items-center justify-center">
                                 <img src="${bwPhotoUrl}" alt="${cleanBwName}" class="w-full h-full object-cover object-top" onerror="this.src='https://a.espncdn.com/i/headshots/cricket/players/default-player-logo-500.png';">
                             </div>
-                            <span class="absolute -bottom-1 -right-1 text-xs">🔴</span>
                         </div>
                         <div class="min-w-0 flex-1">
-                            <h4 class="font-black text-sm sm:text-base text-white truncate tracking-tight">${cleanBwName}</h4>
-                            <div class="flex items-baseline gap-1.5 mt-0.5">
-                                <span class="text-3xl sm:text-4xl font-black font-mono text-amber-400 drop-shadow-[0_0_12px_rgba(245,158,11,0.5)] leading-none">${bw.wickets}-${bw.runs}</span>
-                                <span class="text-xs sm:text-sm font-mono text-amber-200/80 font-bold">(${bw.overs} ov)</span>
+                            <h4 class="font-black text-lg sm:text-xl lg:text-2xl text-white uppercase truncate tracking-tight leading-tight drop-shadow">${cleanBwName}</h4>
+                            <div class="flex items-baseline gap-2 mt-1">
+                                <span class="text-4xl sm:text-5xl font-black text-[#fde047] drop-shadow-[0_2px_10px_rgba(253,224,71,0.45)] leading-none">${bw.wickets}-${bw.runs}</span>
+                                <span class="text-xl sm:text-3xl font-black text-white leading-none">(${bw.overs})</span>
                             </div>
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-3 gap-1.5 mt-3 pt-2 border-t border-amber-500/20 text-center font-mono">
-                        <div class="bg-black/30 rounded-lg py-1 px-1 border border-amber-500/10">
-                            <span class="text-[8px] text-slate-400 uppercase tracking-widest block font-bold">Maidens</span>
-                            <span class="text-xs font-black text-slate-200">${bw.maidens || 0}</span>
-                        </div>
-                        <div class="bg-black/30 rounded-lg py-1 px-1 border border-amber-500/10">
-                            <span class="text-[8px] text-slate-400 uppercase tracking-widest block font-bold">Runs</span>
-                            <span class="text-xs font-black text-rose-400">${bw.runs}</span>
-                        </div>
-                        <div class="bg-black/30 rounded-lg py-1 px-1 border border-amber-500/10">
-                            <span class="text-[8px] text-slate-400 uppercase tracking-widest block font-bold">Wkts</span>
-                            <span class="text-xs font-black text-amber-400">${bw.wickets}</span>
-                        </div>
+                    <!-- High-Contrast White Bottom Stat Strip -->
+                    <div class="tv-pro-stat-strip px-3 py-1.5 flex items-center justify-around text-sm sm:text-base lg:text-lg font-black uppercase tracking-tight">
+                        <span>ECON: <span class="text-rose-700">${econ}</span></span>
+                        <span class="text-slate-300">|</span>
+                        <span>M: <span class="text-slate-950">${bw.maidens || 0}</span></span>
+                        <span class="text-slate-300">|</span>
+                        <span>WKT: <span class="text-rose-700">${bw.wickets}</span></span>
                     </div>
                 </div>
             `;
         }
 
-        // Recent Deliveries Timeline
+        // Over-by-Over Recent Deliveries Strip with Over Labels & Green Over Totals ("Over 4 ... = 14")
         const recentBallsElements = [];
         const recentOvers = crease.recentOvers || data.recentOvers || [];
         if (recentOvers && recentOvers.length > 0) {
-            recentOvers.slice(-4).forEach((o, oIdx) => {
+            recentOvers.slice(-3).forEach((o, oIdx) => {
                 if (oIdx > 0) {
-                    recentBallsElements.push('<span class="h-6 w-[2px] bg-emerald-500/40 rounded-full mx-1.5 shrink-0 self-center"></span>');
+                    recentBallsElements.push('<span class="h-8 w-[2px] bg-white/35 rounded-full mx-2 shrink-0 self-center"></span>');
+                }
+                if (o.overNumber !== undefined && o.overNumber !== null) {
+                    recentBallsElements.push(`<span class="text-sm sm:text-base font-black text-white uppercase tracking-tight shrink-0 mr-1">Over ${o.overNumber}</span>`);
                 }
                 (o.balls || []).forEach(ball => {
                     recentBallsElements.push(getTvBallBadge(ball.symbol || ball.text || ball.shortText));
                 });
+                if (o.totalRuns !== undefined && o.totalRuns !== null) {
+                    recentBallsElements.push(`<span class="tv-over-total-pill ml-1" title="Over ${o.overNumber || ''} Total Runs">= ${o.totalRuns}</span>`);
+                }
             });
         } else {
             const recentBalls = crease.recentDeliveries || [];
             if (recentBalls.length > 0) {
-                recentBalls.slice(-24).forEach(b => {
+                recentBalls.slice(-18).forEach(b => {
                     recentBallsElements.push(getTvBallBadge(b));
                 });
             } else if (Array.isArray(data.commentary) && data.commentary.length > 0) {
@@ -4758,156 +4796,135 @@ function renderTvStreamTab(data) {
             }
         }
 
-        const recentBallsHtml = recentBallsElements.length > 0 ? recentBallsElements.join('') : '<span class="text-slate-400 text-xs italic">Ball-by-ball updates will appear here as each ball is bowled.</span>';
+        const recentBallsHtml = recentBallsElements.length > 0 ? recentBallsElements.join('') : '<span class="text-white/80 text-sm sm:text-base font-bold italic">Ball-by-ball updates will appear here as each ball is bowled...</span>';
         const last5OversText = computeLast5Overs(crease.recentDeliveries, crease.last10Overs, currentCRR, fowList, c1Score + ' ' + c2Score);
         const tossText = data.toss ? String(data.toss) : (data.description || '');
 
         container.innerHTML = `
-            <div class="tv-broadcast-wrapper p-3 sm:p-5 text-white flex flex-col space-y-3.5">
-                <!-- TOP BROADCAST SCOREBAR -->
-                <div class="tv-header-ticker p-3 sm:p-4 rounded-xl flex flex-wrap items-center justify-between gap-3">
-                    <!-- Team 1 Box -->
-                    <div class="flex items-center gap-3">
-                        <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-slate-900 border border-emerald-500/40 p-1 flex items-center justify-center shrink-0 shadow-md">
-                            ${renderTeamLogo(c1Name, c1.logo, 'w-8 h-8 sm:w-10 sm:h-10')}
+            <div class="tv-broadcast-wrapper text-white flex flex-col">
+                <!-- 1. TOP GIANT SPLIT BROADCAST HEADER (Blue Left | Dark Center | Crimson Right) -->
+                <div class="tv-pro-header">
+                    <!-- Team 1 Wing -->
+                    <div class="tv-pro-team-left px-3 py-2.5 sm:px-5 sm:py-3.5 flex items-center gap-3 sm:gap-4">
+                        <div class="relative z-10 w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-white/15 border-2 border-white/80 p-1 flex items-center justify-center shrink-0 shadow-xl">
+                            ${renderTeamLogo(c1Name, c1.logo, 'w-11 h-11 sm:w-16 sm:h-16 rounded-full object-contain')}
                         </div>
-                        <div>
-                            <span class="text-xs sm:text-sm font-black uppercase tracking-wider block text-white">${c1Name}</span>
-                            <div class="flex items-baseline gap-1.5">
-                                <span class="font-mono font-black text-xl sm:text-2xl md:text-3xl ${c1IsBatting ? 'text-[#00ff88] drop-shadow-[0_0_10px_rgba(0,255,136,0.5)]' : 'text-slate-200'}">${c1Score || 'Yet to bat'}</span>
+                        <div class="relative z-10 min-w-0 flex-1">
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm sm:text-xl font-black uppercase tracking-wider text-white drop-shadow truncate">${c1Abbr}</span>
+                                ${c1IsBatting ? '<span class="px-2 py-0.5 rounded bg-[#00ff88] text-slate-950 text-[10px] sm:text-xs font-black uppercase">BAT</span>' : ''}
                             </div>
-                            ${c1IsBatting && chaseTvInfo && chaseTvInfo.isChase && chaseTvInfo.runsNeeded > 0 ? `
-                                <div class="text-[10px] sm:text-[11px] font-mono font-black text-amber-300 drop-shadow-xs">Need ${chaseTvInfo.runsNeeded} off ${chaseTvInfo.ballsLeft}b</div>
+                            <div class="font-black text-3xl sm:text-5xl lg:text-6xl text-white leading-none tracking-tight drop-shadow-md mt-0.5">
+                                ${c1Split.main}
+                            </div>
+                            ${c1Split.overs ? `
+                                <div class="text-base sm:text-2xl font-black text-[#fde047] leading-tight mt-0.5 tracking-wide drop-shadow">${c1Split.overs}</div>
                             ` : ''}
                         </div>
                     </div>
 
-                    <!-- Center Match Emblem & Situation -->
-                    <div class="flex flex-col items-center justify-center text-center px-2">
-                        <div class="flex items-center gap-2 mb-0.5">
-                            <span class="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
-                            <span class="text-[10px] font-mono font-black text-rose-400 uppercase tracking-widest">LIVE STREAM</span>
-                            <span class="text-slate-500">•</span>
-                            <span class="text-[10px] font-mono font-bold text-emerald-400 uppercase">SPORTS DYNASTY TV</span>
+                    <!-- Center Status Box -->
+                    <div class="tv-pro-center-box px-3 py-2 sm:px-5 sm:py-3 flex flex-col items-center justify-center text-center">
+                        <div class="flex items-center gap-1.5 mb-0.5">
+                            ${isLive ? '<span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping"></span>' : ''}
+                            <span class="text-xs sm:text-sm font-black uppercase tracking-widest text-rose-400">${centerBoxTop}</span>
                         </div>
-                        <div class="text-xs sm:text-sm font-mono font-black">${centerSituation}</div>
+                        <div class="text-xl sm:text-3xl lg:text-4xl font-black uppercase tracking-wider text-[#fde047] leading-tight drop-shadow-[0_0_12px_rgba(253,224,71,0.45)]">
+                            ${centerBoxMain}
+                        </div>
                     </div>
 
-                    <!-- Team 2 Box -->
-                    <div class="flex items-center gap-3 text-right">
-                        <div>
-                            <span class="text-xs sm:text-sm font-black uppercase tracking-wider block text-white">${c2Name}</span>
-                            <div class="flex items-baseline justify-end gap-1.5">
-                                <span class="font-mono font-black text-xl sm:text-2xl md:text-3xl ${c2IsBatting ? 'text-[#00ff88] drop-shadow-[0_0_10px_rgba(0,255,136,0.5)]' : 'text-slate-200'}">${c2Score || 'Yet to bat'}</span>
+                    <!-- Team 2 Wing -->
+                    <div class="tv-pro-team-right px-3 py-2.5 sm:px-5 sm:py-3.5 flex items-center justify-end gap-3 sm:gap-4 text-right">
+                        <div class="relative z-10 min-w-0 flex-1">
+                            <div class="flex items-center justify-end gap-2">
+                                ${c2IsBatting ? '<span class="px-2 py-0.5 rounded bg-[#00ff88] text-slate-950 text-[10px] sm:text-xs font-black uppercase">BAT</span>' : ''}
+                                <span class="text-sm sm:text-xl font-black uppercase tracking-wider text-white drop-shadow truncate">${c2Abbr}</span>
                             </div>
-                            ${c2IsBatting && chaseTvInfo && chaseTvInfo.isChase && chaseTvInfo.runsNeeded > 0 ? `
-                                <div class="text-[10px] sm:text-[11px] font-mono font-black text-amber-300 drop-shadow-xs">Need ${chaseTvInfo.runsNeeded} off ${chaseTvInfo.ballsLeft}b</div>
+                            <div class="font-black text-3xl sm:text-5xl lg:text-6xl text-white leading-none tracking-tight drop-shadow-md mt-0.5">
+                                ${c2Split.main}
+                            </div>
+                            ${c2Split.overs ? `
+                                <div class="text-base sm:text-2xl font-black text-[#fde047] leading-tight mt-0.5 tracking-wide drop-shadow">${c2Split.overs}</div>
                             ` : ''}
                         </div>
-                        <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-slate-900 border border-emerald-500/40 p-1 flex items-center justify-center shrink-0 shadow-md">
-                            ${renderTeamLogo(c2Name, c2.logo, 'w-8 h-8 sm:w-10 sm:h-10')}
+                        <div class="relative z-10 w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-white/15 border-2 border-white/80 p-1 flex items-center justify-center shrink-0 shadow-xl">
+                            ${renderTeamLogo(c2Name, c2.logo, 'w-11 h-11 sm:w-16 sm:h-16 rounded-full object-contain')}
                         </div>
                     </div>
                 </div>
 
-                <!-- TELEMETRY INSIGHTS RIBBON 1 -->
-                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                    <div class="tv-telemetry-badge p-2 text-center">
-                        <span class="text-[9px] font-mono text-slate-400 uppercase block font-bold">CRR</span>
-                        <span class="font-mono font-black text-sm sm:text-base text-[#00ff88]">${currentCRR}</span>
+                <!-- 2. PURPLE TELEMETRY STRIP (Large CRR | RRR | PARTNERSHIP | NEED EQUATION) -->
+                <div class="tv-pro-telemetry-bar px-3 py-2 sm:px-5 sm:py-2.5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm sm:text-lg lg:text-xl font-black uppercase tracking-wide">
+                        <span>CRR : <span class="text-[#fde047]">${currentCRR}</span></span>
+                        ${liveRRR ? `<span>RRR : <span class="text-[#fde047]">${liveRRR}</span></span>` : (!isTestMatch && projectedScore !== '-' ? `<span>PR. SCORE : <span class="text-[#fde047]">${projectedScore}</span></span>` : '')}
+                        <span>PARTNERSHIP : <span class="text-[#fde047]">${pshipStr}</span></span>
                     </div>
-                    <div class="tv-telemetry-badge p-2 text-center">
-                        <span class="text-[9px] font-mono text-slate-400 uppercase block font-bold">P.SHIP</span>
-                        <span class="font-mono font-black text-xs sm:text-sm text-sky-400 truncate block">${pshipStr}</span>
-                    </div>
-                    <div class="tv-telemetry-badge p-2 text-center">
-                        <span class="text-[9px] font-mono text-slate-400 uppercase block font-bold">RRR</span>
-                        <span class="font-mono font-black text-sm sm:text-base ${liveRRR ? 'text-amber-400' : 'text-slate-500'}">${liveRRR || '-'}</span>
-                    </div>
-                    <div class="tv-telemetry-badge p-2 text-center">
-                        ${chaseTvInfo && chaseTvInfo.isChase ? `
-                            <span class="text-[9px] font-mono text-amber-300 uppercase block font-black">TO WIN (REQ)</span>
-                            <span class="font-mono font-black text-xs sm:text-sm text-emerald-400 truncate block" title="${escapeQuotes(chaseTvInfo.chasingTeam)} need ${chaseTvInfo.runsNeeded} runs in ${chaseTvInfo.ballsLeft} balls">
-                                ${chaseTvInfo.shortEquation || (chaseTvInfo.runsNeeded + ' runs')}
-                            </span>
-                        ` : `
-                            <span class="text-[9px] font-mono text-slate-400 uppercase block font-bold">PR. SCORE</span>
-                            <span class="font-mono font-black text-sm sm:text-base text-purple-400">${projectedScore}</span>
-                        `}
-                    </div>
-                    <div class="tv-telemetry-badge p-2 text-center col-span-2 sm:col-span-1">
-                        <span class="text-[9px] font-mono text-slate-400 uppercase block font-bold">LAST WICKET</span>
-                        <span class="font-mono font-black text-[11px] sm:text-xs text-rose-400 truncate block" title="${escapeQuotes(lastWktStr)}">${lastWktStr}</span>
+                    <div class="text-sm sm:text-lg lg:text-xl font-black uppercase tracking-wide text-white drop-shadow">
+                        ${headlineEquation}
                     </div>
                 </div>
 
-                <!-- TELEMETRY INSIGHTS RIBBON 2 (Win Probability & Extras) -->
-                <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950/60 border border-emerald-500/20 text-xs">
-                    <div class="flex items-center gap-2">
-                        <span class="font-mono font-black text-amber-400 uppercase text-[10px]">EXTRAS:</span>
-                        <span class="font-mono font-bold text-slate-200 text-xs">${extrasStr}</span>
-                        ${tossText ? `<span class="text-slate-500 hidden sm:inline">•</span><span class="text-emerald-400/90 font-medium hidden sm:inline truncate max-w-sm">${escapeQuotes(tossText)}</span>` : ''}
+                <!-- 3. CRIMSON BRAND BANNER + LARGE OVER-BY-OVER BALL STRIP -->
+                <div class="tv-pro-overs-strip flex flex-col lg:flex-row items-stretch">
+                    <div class="tv-pro-brand-tag px-4 py-2 sm:px-6 sm:py-2.5 flex items-center justify-center lg:justify-start shrink-0">
+                        <span class="text-base sm:text-xl lg:text-2xl font-black uppercase tracking-wider text-white drop-shadow">SPORTS DYNASTY LIVE</span>
                     </div>
-                    ${winProbHtml}
+                    <div class="flex-1 px-3 py-2 sm:px-4 flex items-center gap-2 overflow-x-auto custom-scrollbar">
+                        ${recentBallsHtml}
+                    </div>
+                </div>
+
+                <!-- 4. LAST WICKET RED RIBBON + TV STREAMER ACTION CONTROLS -->
+                <div class="tv-pro-wicket-ribbon px-3 py-2 sm:px-5 flex flex-wrap items-center justify-between gap-2.5">
+                    <div class="flex items-center gap-2 text-sm sm:text-base lg:text-lg font-black uppercase tracking-wide">
+                        <span class="text-[#fde047]">LAST WKT :</span>
+                        <span class="text-white">${escapeQuotes(lastWktStr)}</span>
+                    </div>
                     <div class="flex items-center gap-1.5 flex-wrap">
-                        <button onclick="window.triggerCheerleaderCelebration('four')" class="tv-cheer-btn tv-cheer-btn-four px-2.5 py-1 rounded-lg font-mono text-[11px] font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs" title="Cheerleader Boundary 4 Celebration & Female Voice">
+                        <button onclick="window.triggerCheerleaderCelebration('four')" class="tv-cheer-btn tv-cheer-btn-four px-3 py-1.5 rounded-lg font-mono text-xs sm:text-sm font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs" title="Cheerleader Boundary 4 Celebration & Female Voice">
                             <span>💃</span>
                             <span>4 BOUNDARY</span>
                         </button>
-                        <button onclick="window.triggerCheerleaderCelebration('six')" class="tv-cheer-btn tv-cheer-btn-six px-2.5 py-1 rounded-lg font-mono text-[11px] font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs" title="Cheerleader Maximum 6 Celebration & Female Voice">
+                        <button onclick="window.triggerCheerleaderCelebration('six')" class="tv-cheer-btn tv-cheer-btn-six px-3 py-1.5 rounded-lg font-mono text-xs sm:text-sm font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs" title="Cheerleader Maximum 6 Celebration & Female Voice">
                             <span>💃</span>
                             <span>6 SIX</span>
                         </button>
-                        <button onclick="window.triggerWicketCelebration()" class="tv-cheer-btn tv-cheer-btn-wicket px-2.5 py-1 rounded-lg font-mono text-[11px] font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs" title="Wicket Dismissal Celebration & Female Voice">
+                        <button onclick="window.triggerWicketCelebration()" class="tv-cheer-btn tv-cheer-btn-wicket px-3 py-1.5 rounded-lg font-mono text-xs sm:text-sm font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs" title="Wicket Dismissal Celebration & Female Voice">
                             <span>⚡</span>
                             <span>WICKET</span>
                         </button>
-                        <button onclick="window.announceOverSummary(null, undefined, true)" class="tv-cheer-btn px-2.5 py-1 rounded-lg font-mono text-[11px] font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs bg-sky-500/20 border border-sky-500/40 text-sky-300 hover:bg-sky-500/40" title="Voice Announcement of Running Innings Score & Wickets after Over">
+                        <button onclick="window.announceOverSummary(null, undefined, true)" class="tv-cheer-btn px-3 py-1.5 rounded-lg font-mono text-xs sm:text-sm font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs bg-sky-500/25 border border-sky-400/60 text-sky-200 hover:bg-sky-500/45" title="Voice Announcement of Running Innings Score & Wickets after Over">
                             <span>🎙️</span>
                             <span>OVER SCORE</span>
                         </button>
-                        <button onclick="window.toggleTvAudio()" class="tv-audio-toggle-btn px-2.5 py-1 rounded-lg font-mono text-[11px] font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs ${tvSoundEnabled ? 'bg-amber-500/20 border border-amber-500/40 text-amber-300' : 'bg-rose-500/20 border border-rose-500/40 text-rose-300'}" title="Toggle Female Commentary Voice & Crowd Cheering">
+                        <button onclick="window.toggleTvAudio()" class="tv-audio-toggle-btn px-3 py-1.5 rounded-lg font-mono text-xs sm:text-sm font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs ${tvSoundEnabled ? 'bg-amber-500/25 border border-amber-400/60 text-amber-200' : 'bg-rose-500/25 border border-rose-400/60 text-rose-200'}" title="Toggle Female Commentary Voice & Crowd Cheering">
                             <span>${tvSoundEnabled ? '🔊' : '🔇'}</span>
                             <span>${tvSoundEnabled ? 'VOICE: ON' : 'VOICE: OFF'}</span>
                         </button>
-                        <button onclick="toggleTvFullscreen()" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/40 text-emerald-300 border border-emerald-500/40 font-mono text-[11px] font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs" title="Toggle 1080p Fullscreen for OBS Stream">
-                            <i data-lucide="maximize" class="w-3.5 h-3.5"></i>
+                        <button onclick="toggleTvFullscreen()" class="px-3 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/45 text-emerald-200 border border-emerald-400/60 font-mono text-xs sm:text-sm font-black flex items-center gap-1 transition active:scale-95 cursor-pointer shadow-xs" title="Toggle 1080p Fullscreen for OBS Stream">
+                            <i data-lucide="maximize" class="w-4 h-4"></i>
                             <span id="tv-fs-btn-text">OBS 1080p Mode</span>
                         </button>
                     </div>
                 </div>
 
-                <!-- CENTER STADIUM TURF ATMOSPHERE -->
-                <div class="tv-pitch-backdrop rounded-xl border border-emerald-500/30 p-4 sm:p-6 text-center relative overflow-hidden flex flex-col items-center justify-center min-h-[90px]">
-                    <div class="relative z-10 flex flex-col items-center">
-                        <div class="flex items-center gap-2 text-emerald-400 font-mono font-black tracking-widest text-xs uppercase mb-1">
-                            <i data-lucide="award" class="w-4 h-4 text-amber-400"></i>
-                            <span>SPORTS DYNASTY BROADCAST ENGINE</span>
-                        </div>
-                        <div class="text-xs text-slate-300 font-medium max-w-xl truncate">${escapeQuotes(data.description || data.title || '')}</div>
+                <!-- 5. STADIUM GREEN TURF ARENA + WIN PROBABILITY / EXTRAS -->
+                <div class="tv-pro-turf px-4 py-3.5 sm:px-6 sm:py-5 flex flex-col items-center justify-center gap-2.5 text-center border-b border-white/15">
+                    <div class="flex flex-wrap items-center justify-center gap-3 text-sm sm:text-base font-bold text-white drop-shadow">
+                        <span class="bg-black/45 px-3 py-1 rounded-full border border-white/20">${escapeQuotes(data.description || data.title || 'Live Match Center')}</span>
+                        <span class="bg-black/45 px-3 py-1 rounded-full border border-amber-400/35 text-[#fde047]">EXTRAS: ${extrasStr}</span>
+                        ${last5OversText ? `<span class="bg-black/45 px-3 py-1 rounded-full border border-emerald-400/35 text-emerald-300">LAST 5 OV: ${last5OversText}</span>` : ''}
                     </div>
-                    <div class="absolute inset-0 bg-gradient-to-t from-dark-950/80 via-transparent to-transparent pointer-events-none"></div>
+                    ${winProbHtml ? `<div class="w-full flex justify-center">${winProbHtml}</div>` : ''}
+                    ${tossText && tossText !== (data.description || '') ? `<div class="text-xs sm:text-sm font-bold text-emerald-200">${escapeQuotes(tossText)}</div>` : ''}
                 </div>
 
-                <!-- BATTERS & BOWLER CARDS ARENA -->
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <!-- 6. BOTTOM 3-COLUMN GIANT PLAYER CARDS (BATSMAN 1 | BATSMAN 2 | BOWLER) -->
+                <div class="p-3 sm:p-4 bg-[#041226]/90 grid grid-cols-1 lg:grid-cols-3 gap-3.5">
                     ${battersCardsHtml}
                     ${bowlerCardHtml}
-                </div>
-
-                <!-- BALL-BY-BALL TIMELINE STRIP -->
-                <div class="p-3 rounded-xl bg-slate-950/80 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3">
-                    <div class="flex items-center gap-2">
-                        <span class="text-[10px] font-mono font-black text-[#00ff88] uppercase tracking-wider flex items-center gap-1">
-                            <i data-lucide="activity" class="w-3.5 h-3.5 text-[#00ff88]"></i> RECENT BALLS:
-                        </span>
-                        <div class="flex items-center gap-1.5 overflow-x-auto py-1 custom-scrollbar">
-                            ${recentBallsHtml}
-                        </div>
-                    </div>
-                    <div class="text-[11px] font-mono font-bold text-emerald-300 shrink-0 bg-emerald-950/60 px-2.5 py-1 rounded-lg border border-emerald-500/30">
-                        ${last5OversText ? `Last 5 Overs: <span class="text-white font-black">${last5OversText}</span>` : 'Live Cricket Telemetry Synced'}
-                    </div>
                 </div>
             </div>
         `;

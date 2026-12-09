@@ -4577,12 +4577,12 @@ function renderTvStreamTab(data) {
             const t2Name = wp.team2?.shortName || wp.team2?.name || c2Abbr;
             winProbHtml = `
                 <div class="flex items-center gap-3 w-full max-w-md sm:max-w-lg">
-                    <span class="text-xs sm:text-sm font-black text-white uppercase tracking-wide">${t1Name} ${p1}%</span>
-                    <div class="flex-1 h-3 rounded-full overflow-hidden bg-slate-900 flex border border-white/30 shadow-inner">
-                        <div class="bg-gradient-to-r from-blue-500 to-cyan-400" style="width: ${p1}%;"></div>
-                        <div class="bg-gradient-to-r from-rose-500 to-red-600" style="width: ${p2}%;"></div>
+                    <span class="text-xs sm:text-sm font-black text-emerald-200 uppercase tracking-wide">${t1Name} ${p1}%</span>
+                    <div class="flex-1 h-3 rounded-full overflow-hidden bg-slate-900 flex border border-emerald-500/40 shadow-inner">
+                        <div class="bg-gradient-to-r from-emerald-500 to-[#00ff88]" style="width: ${p1}%;"></div>
+                        <div class="bg-gradient-to-r from-indigo-500 to-sky-400" style="width: ${p2}%;"></div>
                     </div>
-                    <span class="text-xs sm:text-sm font-black text-white uppercase tracking-wide">${p2}% ${t2Name}</span>
+                    <span class="text-xs sm:text-sm font-black text-sky-200 uppercase tracking-wide">${p2}% ${t2Name}</span>
                 </div>
             `;
         }
@@ -4663,11 +4663,11 @@ function renderTvStreamTab(data) {
                         <!-- Top Role Pill -->
                         <div class="flex items-center justify-between px-3 pt-2.5">
                             ${isFacing ? `
-                                <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider text-slate-950 bg-[#fde047] px-2.5 py-0.5 rounded shadow">
+                                <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider text-slate-950 bg-[#00ff88] px-2.5 py-0.5 rounded shadow-[0_0_12px_rgba(0,255,136,0.5)]">
                                     ⚡ ON STRIKE
                                 </span>
                             ` : '<span></span>'}
-                            <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider bg-slate-950/90 text-white px-3 py-0.5 rounded border border-white/35 shadow">
+                            <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider bg-slate-950/90 text-emerald-300 px-3 py-0.5 rounded border border-emerald-500/40 shadow">
                                 BATSMAN 🏏
                             </span>
                         </div>
@@ -4675,34 +4675,34 @@ function renderTvStreamTab(data) {
                         <!-- Main Portrait + Name + Giant Score -->
                         <div class="flex items-center gap-3.5 px-3.5 py-2.5">
                             <div class="relative shrink-0">
-                                <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden ${isFacing ? 'ring-3 ring-[#fde047] shadow-[0_0_20px_rgba(253,224,71,0.65)]' : 'ring-2 ring-sky-400/60'} bg-slate-900 flex items-center justify-center">
+                                <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden ${isFacing ? 'ring-3 ring-[#00ff88] shadow-[0_0_20px_rgba(0,255,136,0.55)]' : 'ring-2 ring-emerald-500/40'} bg-slate-900 flex items-center justify-center">
                                     <img src="${photoUrl}" alt="${cleanBName}" class="w-full h-full object-cover object-top" onerror="this.src='https://a.espncdn.com/i/headshots/cricket/players/default-player-logo-500.png';">
                                 </div>
                             </div>
                             <div class="min-w-0 flex-1">
                                 <h4 class="font-black text-lg sm:text-xl lg:text-2xl text-white uppercase truncate tracking-tight leading-tight drop-shadow">${cleanBName}</h4>
                                 <div class="flex items-baseline gap-2 mt-1">
-                                    <span class="text-4xl sm:text-5xl font-black text-[#fde047] drop-shadow-[0_2px_10px_rgba(253,224,71,0.45)] leading-none">${b.runs}</span>
-                                    <span class="text-xl sm:text-3xl font-black text-white leading-none">(${b.balls})</span>
+                                    <span class="text-4xl sm:text-5xl font-black ${isFacing ? 'text-[#00ff88] drop-shadow-[0_0_14px_rgba(0,255,136,0.5)]' : 'text-white'} leading-none">${b.runs}</span>
+                                    <span class="text-xl sm:text-3xl font-black text-slate-300 leading-none">(${b.balls})</span>
                                     ${isFacing ? '<span class="text-xl sm:text-2xl ml-1 drop-shadow">🏏</span>' : ''}
                                 </div>
                             </div>
                         </div>
 
-                        <!-- High-Contrast White Bottom Stat Strip -->
+                        <!-- High-Contrast Dark Emerald Stat Strip -->
                         <div class="tv-pro-stat-strip px-3 py-1.5 flex items-center justify-around text-sm sm:text-base lg:text-lg font-black uppercase tracking-tight">
-                            <span>4S: <span class="text-blue-700">${b.fours || 0}</span></span>
-                            <span class="text-slate-300">|</span>
-                            <span>6S: <span class="text-purple-700">${b.sixes || 0}</span></span>
-                            <span class="text-slate-300">|</span>
-                            <span>SR: <span class="text-slate-950">${sr}</span></span>
+                            <span>4S: <span class="text-[#00ff88]">${b.fours || 0}</span></span>
+                            <span class="text-emerald-700">|</span>
+                            <span>6S: <span class="text-amber-300">${b.sixes || 0}</span></span>
+                            <span class="text-emerald-700">|</span>
+                            <span>SR: <span class="text-white">${sr}</span></span>
                         </div>
                     </div>
                 `;
             }).join('');
         }
 
-        // Active Bowler Card (Reference Giant Card Style)
+        // Active Bowler Card (Sports Dynasty Amber-Obsidian Style)
         let bowlerCardHtml = '';
         if (!bw) {
             bowlerCardHtml = `
@@ -4719,10 +4719,10 @@ function renderTvStreamTab(data) {
                 <div class="tv-player-card bowler-active flex flex-col justify-between relative overflow-hidden">
                     <!-- Top Role Pill -->
                     <div class="flex items-center justify-between px-3 pt-2.5">
-                        <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider text-white bg-rose-600 px-2.5 py-0.5 rounded shadow">
+                        <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider text-slate-950 bg-amber-400 px-2.5 py-0.5 rounded shadow">
                             🔴 BOWLING
                         </span>
-                        <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider bg-slate-950/90 text-white px-3 py-0.5 rounded border border-white/35 shadow">
+                        <span class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-black uppercase tracking-wider bg-slate-950/90 text-amber-300 px-3 py-0.5 rounded border border-amber-500/45 shadow">
                             BOWLER ⚾
                         </span>
                     </div>
@@ -4730,26 +4730,26 @@ function renderTvStreamTab(data) {
                     <!-- Main Portrait + Name + Giant Figures -->
                     <div class="flex items-center gap-3.5 px-3.5 py-2.5">
                         <div class="relative shrink-0">
-                            <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden ring-3 ring-rose-400 shadow-[0_0_20px_rgba(244,63,94,0.55)] bg-slate-900 flex items-center justify-center">
+                            <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden ring-3 ring-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.5)] bg-slate-900 flex items-center justify-center">
                                 <img src="${bwPhotoUrl}" alt="${cleanBwName}" class="w-full h-full object-cover object-top" onerror="this.src='https://a.espncdn.com/i/headshots/cricket/players/default-player-logo-500.png';">
                             </div>
                         </div>
                         <div class="min-w-0 flex-1">
                             <h4 class="font-black text-lg sm:text-xl lg:text-2xl text-white uppercase truncate tracking-tight leading-tight drop-shadow">${cleanBwName}</h4>
                             <div class="flex items-baseline gap-2 mt-1">
-                                <span class="text-4xl sm:text-5xl font-black text-[#fde047] drop-shadow-[0_2px_10px_rgba(253,224,71,0.45)] leading-none">${bw.wickets}-${bw.runs}</span>
-                                <span class="text-xl sm:text-3xl font-black text-white leading-none">(${bw.overs})</span>
+                                <span class="text-4xl sm:text-5xl font-black text-amber-400 drop-shadow-[0_0_14px_rgba(245,158,11,0.5)] leading-none">${bw.wickets}-${bw.runs}</span>
+                                <span class="text-xl sm:text-3xl font-black text-amber-100 leading-none">(${bw.overs})</span>
                             </div>
                         </div>
                     </div>
 
-                    <!-- High-Contrast White Bottom Stat Strip -->
+                    <!-- High-Contrast Dark Amber Stat Strip -->
                     <div class="tv-pro-stat-strip px-3 py-1.5 flex items-center justify-around text-sm sm:text-base lg:text-lg font-black uppercase tracking-tight">
-                        <span>ECON: <span class="text-rose-700">${econ}</span></span>
-                        <span class="text-slate-300">|</span>
-                        <span>M: <span class="text-slate-950">${bw.maidens || 0}</span></span>
-                        <span class="text-slate-300">|</span>
-                        <span>WKT: <span class="text-rose-700">${bw.wickets}</span></span>
+                        <span>ECON: <span class="text-amber-300">${econ}</span></span>
+                        <span class="text-amber-800">|</span>
+                        <span>M: <span class="text-white">${bw.maidens || 0}</span></span>
+                        <span class="text-amber-800">|</span>
+                        <span>WKT: <span class="text-rose-400">${bw.wickets}</span></span>
                     </div>
                 </div>
             `;
@@ -4802,11 +4802,11 @@ function renderTvStreamTab(data) {
 
         container.innerHTML = `
             <div class="tv-broadcast-wrapper text-white flex flex-col">
-                <!-- 1. TOP GIANT SPLIT BROADCAST HEADER (Blue Left | Dark Center | Crimson Right) -->
+                <!-- 1. TOP GIANT SPLIT BROADCAST HEADER (Sports Dynasty Emerald & Obsidian) -->
                 <div class="tv-pro-header">
                     <!-- Team 1 Wing -->
                     <div class="tv-pro-team-left px-3 py-2.5 sm:px-5 sm:py-3.5 flex items-center gap-3 sm:gap-4">
-                        <div class="relative z-10 w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-white/15 border-2 border-white/80 p-1 flex items-center justify-center shrink-0 shadow-xl">
+                        <div class="relative z-10 w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-slate-950/70 border-2 ${c1IsBatting ? 'border-[#00ff88] shadow-[0_0_16px_rgba(0,255,136,0.45)]' : 'border-emerald-300/60'} p-1 flex items-center justify-center shrink-0 shadow-xl">
                             ${renderTeamLogo(c1Name, c1.logo, 'w-11 h-11 sm:w-16 sm:h-16 rounded-full object-contain')}
                         </div>
                         <div class="relative z-10 min-w-0 flex-1">
@@ -4814,11 +4814,11 @@ function renderTvStreamTab(data) {
                                 <span class="text-sm sm:text-xl font-black uppercase tracking-wider text-white drop-shadow truncate">${c1Abbr}</span>
                                 ${c1IsBatting ? '<span class="px-2 py-0.5 rounded bg-[#00ff88] text-slate-950 text-[10px] sm:text-xs font-black uppercase">BAT</span>' : ''}
                             </div>
-                            <div class="font-black text-3xl sm:text-5xl lg:text-6xl text-white leading-none tracking-tight drop-shadow-md mt-0.5">
+                            <div class="font-black text-3xl sm:text-5xl lg:text-6xl ${c1IsBatting ? 'text-[#00ff88] drop-shadow-[0_0_14px_rgba(0,255,136,0.45)]' : 'text-white'} leading-none tracking-tight mt-0.5">
                                 ${c1Split.main}
                             </div>
                             ${c1Split.overs ? `
-                                <div class="text-base sm:text-2xl font-black text-[#fde047] leading-tight mt-0.5 tracking-wide drop-shadow">${c1Split.overs}</div>
+                                <div class="text-base sm:text-2xl font-black text-amber-300 leading-tight mt-0.5 tracking-wide drop-shadow">${c1Split.overs}</div>
                             ` : ''}
                         </div>
                     </div>
@@ -4829,7 +4829,7 @@ function renderTvStreamTab(data) {
                             ${isLive ? '<span class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping"></span>' : ''}
                             <span class="text-xs sm:text-sm font-black uppercase tracking-widest text-rose-400">${centerBoxTop}</span>
                         </div>
-                        <div class="text-xl sm:text-3xl lg:text-4xl font-black uppercase tracking-wider text-[#fde047] leading-tight drop-shadow-[0_0_12px_rgba(253,224,71,0.45)]">
+                        <div class="text-xl sm:text-3xl lg:text-4xl font-black uppercase tracking-wider text-[#00ff88] leading-tight drop-shadow-[0_0_12px_rgba(0,255,136,0.4)]">
                             ${centerBoxMain}
                         </div>
                     </div>
@@ -4841,25 +4841,25 @@ function renderTvStreamTab(data) {
                                 ${c2IsBatting ? '<span class="px-2 py-0.5 rounded bg-[#00ff88] text-slate-950 text-[10px] sm:text-xs font-black uppercase">BAT</span>' : ''}
                                 <span class="text-sm sm:text-xl font-black uppercase tracking-wider text-white drop-shadow truncate">${c2Abbr}</span>
                             </div>
-                            <div class="font-black text-3xl sm:text-5xl lg:text-6xl text-white leading-none tracking-tight drop-shadow-md mt-0.5">
+                            <div class="font-black text-3xl sm:text-5xl lg:text-6xl ${c2IsBatting ? 'text-[#00ff88] drop-shadow-[0_0_14px_rgba(0,255,136,0.45)]' : 'text-white'} leading-none tracking-tight mt-0.5">
                                 ${c2Split.main}
                             </div>
                             ${c2Split.overs ? `
-                                <div class="text-base sm:text-2xl font-black text-[#fde047] leading-tight mt-0.5 tracking-wide drop-shadow">${c2Split.overs}</div>
+                                <div class="text-base sm:text-2xl font-black text-amber-300 leading-tight mt-0.5 tracking-wide drop-shadow">${c2Split.overs}</div>
                             ` : ''}
                         </div>
-                        <div class="relative z-10 w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-white/15 border-2 border-white/80 p-1 flex items-center justify-center shrink-0 shadow-xl">
+                        <div class="relative z-10 w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-slate-950/70 border-2 ${c2IsBatting ? 'border-[#00ff88] shadow-[0_0_16px_rgba(0,255,136,0.45)]' : 'border-slate-400/60'} p-1 flex items-center justify-center shrink-0 shadow-xl">
                             ${renderTeamLogo(c2Name, c2.logo, 'w-11 h-11 sm:w-16 sm:h-16 rounded-full object-contain')}
                         </div>
                     </div>
                 </div>
 
-                <!-- 2. PURPLE TELEMETRY STRIP (Large CRR | RRR | PARTNERSHIP | NEED EQUATION) -->
+                <!-- 2. EMERALD-TEAL TELEMETRY STRIP (Large CRR | RRR | PARTNERSHIP | NEED EQUATION) -->
                 <div class="tv-pro-telemetry-bar px-3 py-2 sm:px-5 sm:py-2.5 flex flex-wrap items-center justify-between gap-3">
                     <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm sm:text-lg lg:text-xl font-black uppercase tracking-wide">
-                        <span>CRR : <span class="text-[#fde047]">${currentCRR}</span></span>
-                        ${liveRRR ? `<span>RRR : <span class="text-[#fde047]">${liveRRR}</span></span>` : (!isTestMatch && projectedScore !== '-' ? `<span>PR. SCORE : <span class="text-[#fde047]">${projectedScore}</span></span>` : '')}
-                        <span>PARTNERSHIP : <span class="text-[#fde047]">${pshipStr}</span></span>
+                        <span>CRR : <span class="text-[#00ff88]">${currentCRR}</span></span>
+                        ${liveRRR ? `<span>RRR : <span class="text-amber-300">${liveRRR}</span></span>` : (!isTestMatch && projectedScore !== '-' ? `<span>PR. SCORE : <span class="text-amber-300">${projectedScore}</span></span>` : '')}
+                        <span>PARTNERSHIP : <span class="text-sky-300">${pshipStr}</span></span>
                     </div>
                     <div class="text-sm sm:text-lg lg:text-xl font-black uppercase tracking-wide text-white drop-shadow">
                         ${headlineEquation}
@@ -4922,7 +4922,7 @@ function renderTvStreamTab(data) {
                 </div>
 
                 <!-- 6. BOTTOM 3-COLUMN GIANT PLAYER CARDS (BATSMAN 1 | BATSMAN 2 | BOWLER) -->
-                <div class="p-3 sm:p-4 bg-[#041226]/90 grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+                <div class="p-3 sm:p-4 bg-[#02140e]/95 grid grid-cols-1 lg:grid-cols-3 gap-3.5">
                     ${battersCardsHtml}
                     ${bowlerCardHtml}
                 </div>

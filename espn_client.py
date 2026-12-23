@@ -1,6 +1,7 @@
 import time
 import math
 import re
+import html
 import logging
 import requests
 import urllib3
@@ -21,6 +22,22 @@ def clean_player_name(raw: str) -> str:
     if m:
         return m.group(1).strip()
     return s
+
+
+def extract_safe_logo(obj: Any, fallback_id: Any = None) -> str:
+    """Safely extract a team logo URL even when ESPN returns None or [None] in logos."""
+    if isinstance(obj, dict):
+        direct = obj.get("logo")
+        if isinstance(direct, str) and direct.strip():
+            return direct.strip()
+        logos = obj.get("logos")
+        if isinstance(logos, list):
+            for entry in logos:
+                if isinstance(entry, dict) and entry.get("href"):
+                    return str(entry["href"]).strip()
+    if fallback_id:
+        return f"https://a.espncdn.com/i/teamlogos/cricket/500/{fallback_id}.png"
+    return ""
 
 def parse_runs_and_wickets(inn_dict: Dict[str, Any]) -> tuple[int, int]:
     if not inn_dict:
@@ -1431,11 +1448,7 @@ class ESPNClient:
                 c_team = comp.get("displayName") or comp.get("name") or t.get("displayName") or t.get("name", "Team")
                 c_abbr = comp.get("abbreviation") or t.get("abbreviation", "")
                 c_score = normalize_competitor_score_from_raw(comp)
-                c_logo = comp.get("logo", "") or t.get("logo", "")
-                if not c_logo and comp.get("logos"):
-                    c_logo = comp["logos"][0].get("href", "")
-                if not c_logo and c_id:
-                    c_logo = f"https://a.espncdn.com/i/teamlogos/cricket/500/{c_id}.png"
+                c_logo = extract_safe_logo(comp) or extract_safe_logo(t, c_id)
                 c_home_away = comp.get("homeAway", "neutral")
                 c_winner = bool(comp.get("winner") is True or str(comp.get("winner", "")).lower() == "true")
                 c_order = comp.get("order", 1)
@@ -1679,11 +1692,7 @@ class ESPNClient:
         for c in raw_comps:
             team_info = c.get("team", {})
             team_id = str(team_info.get("id", c.get("id", "")))
-            logo_url = team_info.get("logo", "")
-            if not logo_url and team_info.get("logos"):
-                logo_url = team_info["logos"][0].get("href", "")
-            if not logo_url and team_id:
-                logo_url = f"https://a.espncdn.com/i/teamlogos/cricket/500/{team_id}.png"
+            logo_url = extract_safe_logo(team_info, team_id)
 
             competitors.append({
                 "id": team_id,
@@ -1725,6 +1734,14 @@ class ESPNClient:
             innings_data = full_innings
         else:
             innings_data = espn_innings
+
+        # 2.1 Extract full batting/bowling/extras/FOW scorecard from ESPN rosters linescores
+        # (Essential for Pakistan Domestic, U19, Associate & regional tournaments where ESPN omits matchcards)
+        cur_bat_count = sum(len(inn.get("batting", [])) for inn in innings_data.values()) if innings_data else 0
+        if not innings_data or cur_bat_count == 0:
+            roster_innings = self._extract_scorecard_from_rosters(rosters_raw, header)
+            if roster_innings and self._is_scorecard_more_complete(roster_innings, innings_data):
+                innings_data = roster_innings
 
         # 2.2 Fallback for U19, youth, or regional tours where ESPN API matchcards are missing:
         # Fetch directly from ESPN India mobile/desktop live HTML scorecard
@@ -2166,15 +2183,17 @@ class ESPNClient:
             children = raw_standings.get("children", [])
             if children:
                 for group in children:
+                    if not isinstance(group, dict):
+                        continue
                     g_name = group.get("name", "Standings")
-                    entries = group.get("standings", {}).get("entries", [])
+                    entries = (group.get("standings") or {}).get("entries", [])
                     group_teams = []
-                    for e in entries:
-                        team = e.get("team", {})
-                        stats = {s.get("name"): s.get("displayValue") for s in e.get("stats", [])}
-                        logo = team.get("logos", [{}])[0].get("href", "") if team.get("logos") else ""
-                        if not logo and team.get("id"):
-                            logo = f"https://a.espncdn.com/i/teamlogos/cricket/500/{team.get('id')}.png"
+                    for e in entries or []:
+                        if not isinstance(e, dict):
+                            continue
+                        team = e.get("team") or {}
+                        stats = {s.get("name"): s.get("displayValue") for s in (e.get("stats") or []) if isinstance(s, dict)}
+                        logo = extract_safe_logo(team, team.get("id"))
                         group_teams.append({
                             "pos": _to_safe_int(stats.get("rank")) or len(group_teams) + 1,
                             "team": team.get("displayName", team.get("name", "Team")),
@@ -2193,14 +2212,14 @@ class ESPNClient:
                             "teams": group_teams
                         })
             else:
-                entries = raw_standings.get("standings", {}).get("entries", [])
+                entries = (raw_standings.get("standings") or {}).get("entries", [])
                 flat_teams = []
-                for e in entries:
-                    team = e.get("team", {})
-                    stats = {s.get("name"): s.get("displayValue") for s in e.get("stats", [])}
-                    logo = team.get("logos", [{}])[0].get("href", "") if team.get("logos") else ""
-                    if not logo and team.get("id"):
-                        logo = f"https://a.espncdn.com/i/teamlogos/cricket/500/{team.get('id')}.png"
+                for e in entries or []:
+                    if not isinstance(e, dict):
+                        continue
+                    team = e.get("team") or {}
+                    stats = {s.get("name"): s.get("displayValue") for s in (e.get("stats") or []) if isinstance(s, dict)}
+                    logo = extract_safe_logo(team, team.get("id"))
                     flat_teams.append({
                         "pos": _to_safe_int(stats.get("rank")) or len(flat_teams) + 1,
                         "team": team.get("displayName", team.get("name", "Team")),
@@ -2223,17 +2242,17 @@ class ESPNClient:
         player_of_the_match = None
         player_of_the_series = None
         featured_athletes = status_info.get("featuredAthletes", [])
-        for fa in featured_athletes:
+        for fa in featured_athletes or []:
             if not isinstance(fa, dict):
                 continue
             d_name = str(fa.get("displayName", "")).lower()
             f_name = str(fa.get("name", "")).lower()
-            ath = fa.get("athlete", {})
-            t_info = fa.get("team", {})
+            ath = fa.get("athlete") or {}
+            t_info = fa.get("team") or {}
             p_id = str(ath.get("id", ""))
             p_name = ath.get("displayName", ath.get("name", "Player"))
             headshot_url = ath.get("headshot", {}).get("href", "") if isinstance(ath.get("headshot"), dict) else str(ath.get("headshot") or "")
-            team_logo_url = t_info.get("logos", [{}])[0].get("href", "") if t_info.get("logos") else ""
+            team_logo_url = extract_safe_logo(t_info)
 
             # Check Player of the Series / Tournament
             if not player_of_the_series and any(k in d_name or k in f_name for k in ["series", "tournament", "pots", "pott"]):
@@ -4451,6 +4470,302 @@ class ESPNClient:
 
         return innings
 
+    def _extract_scorecard_from_rosters(self, rosters_raw: List[Dict[str, Any]], header: Dict[str, Any]) -> Dict[str, Any]:
+        """Build complete innings batting/bowling/extras/FOW/partnerships from ESPN rosters & header linescores."""
+        if not rosters_raw or not isinstance(rosters_raw, list):
+            return {}
+
+        innings: Dict[str, Dict[str, Any]] = {}
+        wkt_ordinal = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th"]
+
+        def _ensure_inn(inn_key: str, team_name: str = "") -> Dict[str, Any]:
+            if inn_key not in innings:
+                innings[inn_key] = {
+                    "inningsNumber": inn_key,
+                    "teamName": team_name,
+                    "runs": "",
+                    "wickets": "",
+                    "overs": "",
+                    "extras": "0",
+                    "total": "",
+                    "batting": [],
+                    "bowling": [],
+                    "fow": [],
+                    "partnerships": []
+                }
+            if team_name and not innings[inn_key]["teamName"]:
+                innings[inn_key]["teamName"] = team_name
+            return innings[inn_key]
+
+        for r_block in rosters_raw:
+            if not isinstance(r_block, dict):
+                continue
+            t_info = r_block.get("team") or {}
+            t_name = str(t_info.get("displayName") or t_info.get("name") or "").strip()
+
+            for p_item in r_block.get("roster") or []:
+                if not isinstance(p_item, dict):
+                    continue
+                ath = p_item.get("athlete") or {}
+                p_id = str(ath.get("id", ""))
+                p_name = str(ath.get("displayName") or ath.get("name") or "Player").strip()
+                href = f"https://www.espncricinfo.com/ci/content/player/{p_id}.html" if p_id else ""
+
+                for ls_period in p_item.get("linescores") or []:
+                    if not isinstance(ls_period, dict):
+                        continue
+                    period_val = ls_period.get("period") or 1
+                    for entry in ls_period.get("linescores") or []:
+                        if not isinstance(entry, dict):
+                            continue
+                        stats_obj = entry.get("statistics") or {}
+                        smap: Dict[str, Any] = {}
+                        raw_vals: Dict[str, Any] = {}
+                        for cat in stats_obj.get("categories") or []:
+                            for st in (cat.get("stats") or []) if isinstance(cat, dict) else []:
+                                if isinstance(st, dict) and st.get("name"):
+                                    smap[st["name"]] = st.get("displayValue", st.get("value"))
+                                    raw_vals[st["name"]] = st.get("value")
+
+                        try:
+                            inn_num_int = int(float(raw_vals.get("inningsNumber") or period_val or 1))
+                        except Exception:
+                            inn_num_int = 1
+                        inn_key = str(max(1, inn_num_int))
+
+                        try:
+                            did_bat = int(float(raw_vals.get("batted") or 0)) == 1
+                        except Exception:
+                            did_bat = False
+
+                        try:
+                            did_bowl = int(float(raw_vals.get("bowled") or 0)) == 1
+                        except Exception:
+                            did_bowl = False
+
+                        if did_bat:
+                            inn_obj = _ensure_inn(inn_key, t_name)
+                            try:
+                                bat_pos = int(float(raw_vals.get("battingPosition") or entry.get("order") or 99))
+                            except Exception:
+                                bat_pos = 99
+
+                            runs_v = str(smap.get("runs") if smap.get("runs") not in (None, "") else (raw_vals.get("runs") if raw_vals.get("runs") is not None else "0"))
+                            balls_v = str(smap.get("ballsFaced") if smap.get("ballsFaced") not in (None, "") else (raw_vals.get("ballsFaced") if raw_vals.get("ballsFaced") is not None else "0"))
+                            fours_v = str(smap.get("fours") if smap.get("fours") not in (None, "") else "0")
+                            sixes_v = str(smap.get("sixes") if smap.get("sixes") not in (None, "") else "0")
+
+                            try:
+                                sr_raw = raw_vals.get("strikeRate")
+                                if sr_raw not in (None, ""):
+                                    sr_val = round(float(sr_raw), 2)
+                                else:
+                                    r_f, b_f = float(runs_v or 0), float(balls_v or 0)
+                                    sr_val = round((r_f / b_f) * 100, 2) if b_f > 0 else 0.0
+                            except Exception:
+                                sr_val = 0.0
+
+                            bat_meta = stats_obj.get("batting") or {}
+                            out_det = bat_meta.get("outDetails") or {}
+                            dism_txt = html.unescape(str(out_det.get("shortText") or "").strip())
+
+                            try:
+                                is_out = int(float(raw_vals.get("outs") or raw_vals.get("dismissal") or 0)) == 1
+                            except Exception:
+                                is_out = False
+
+                            if not dism_txt:
+                                if is_out:
+                                    card_c = str(smap.get("dismissalCard") or "").strip().lower()
+                                    bw_nm = str((out_det.get("bowler") or {}).get("displayName") or "").strip()
+                                    if card_c and bw_nm:
+                                        dism_txt = f"{card_c} {bw_nm}"
+                                    elif card_c:
+                                        dism_txt = card_c
+                                    else:
+                                        dism_txt = "out"
+                                else:
+                                    dism_txt = "not out"
+
+                            is_not_out = (not is_out) or ("not out" in dism_txt.lower())
+                            inn_obj["batting"].append({
+                                "id": p_id,
+                                "name": p_name,
+                                "dismissal": dism_txt,
+                                "isNotOut": is_not_out,
+                                "runs": runs_v,
+                                "balls": balls_v,
+                                "fours": fours_v,
+                                "sixes": sixes_v,
+                                "strikeRate": sr_val,
+                                "href": href,
+                                "_pos": bat_pos
+                            })
+
+                        if did_bowl:
+                            inn_obj = _ensure_inn(inn_key)
+                            try:
+                                bowl_pos = int(float(raw_vals.get("bowlingPosition") or entry.get("order") or 99))
+                            except Exception:
+                                bowl_pos = 99
+
+                            ov_v = str(smap.get("overs") if smap.get("overs") not in (None, "") else "0")
+                            md_v = str(smap.get("maidens") if smap.get("maidens") not in (None, "") else "0")
+                            con_v = str(smap.get("conceded") if smap.get("conceded") not in (None, "") else "0")
+                            wk_v = str(smap.get("wickets") if smap.get("wickets") not in (None, "") else "0")
+                            ec_raw = smap.get("economyRate")
+                            calc_ec = compute_economy_rate(ov_v, con_v)
+                            econ_final = calc_ec if (calc_ec != "0.00" or ec_raw in ("", "0", "0.00", None)) else str(ec_raw)
+
+                            try:
+                                wd_i = int(float(raw_vals.get("wides") or 0))
+                                nb_i = int(float(raw_vals.get("noballs") or 0))
+                            except Exception:
+                                wd_i, nb_i = 0, 0
+                            nbw_parts = ([f"{nb_i}nb"] if nb_i > 0 else []) + ([f"{wd_i}w"] if wd_i > 0 else [])
+
+                            inn_obj["bowling"].append({
+                                "id": p_id,
+                                "name": p_name,
+                                "overs": ov_v,
+                                "maidens": md_v,
+                                "runs": con_v,
+                                "wickets": wk_v,
+                                "economy": econ_final,
+                                "nbw": ", ".join(nbw_parts),
+                                "href": href,
+                                "_pos": bowl_pos
+                            })
+
+        if not innings:
+            return {}
+
+        # Deduplicate & sort batting/bowling by position inside each innings
+        for inn_obj in innings.values():
+            seen_bat = set()
+            dedup_bat = []
+            for b in sorted(inn_obj["batting"], key=lambda x: x.get("_pos", 99)):
+                b.pop("_pos", None)
+                k = b.get("id") or b.get("name", "").lower()
+                if k not in seen_bat:
+                    seen_bat.add(k)
+                    dedup_bat.append(b)
+            inn_obj["batting"] = dedup_bat
+
+            seen_bowl = set()
+            dedup_bowl = []
+            for bw in sorted(inn_obj["bowling"], key=lambda x: x.get("_pos", 99)):
+                bw.pop("_pos", None)
+                k = bw.get("id") or bw.get("name", "").lower()
+                if k not in seen_bowl:
+                    seen_bowl.add(k)
+                    dedup_bowl.append(bw)
+            inn_obj["bowling"] = dedup_bowl
+
+        # Enrich totals, extras, overs, FOW and partnerships from competitor linescores
+        comp_0 = (header.get("competitions") or [{}])[0] if isinstance(header, dict) else {}
+        for comp_raw in comp_0.get("competitors") or []:
+            if not isinstance(comp_raw, dict):
+                continue
+            ct = comp_raw.get("team") or {}
+            ct_name = str(ct.get("displayName") or ct.get("name") or "").strip()
+            for ls in comp_raw.get("linescores") or []:
+                if not isinstance(ls, dict):
+                    continue
+                if not (ls.get("isBatting") or ls.get("score") or (ls.get("runs") or 0) > 0):
+                    continue
+                p_key = str(ls.get("period") or 1)
+                if p_key not in innings:
+                    continue
+                inn_obj = innings[p_key]
+                if ct_name and not inn_obj["teamName"]:
+                    inn_obj["teamName"] = ct_name
+
+                st_map: Dict[str, Any] = {}
+                for cat in (ls.get("statistics") or {}).get("categories") or []:
+                    for st in (cat.get("stats") or []) if isinstance(cat, dict) else []:
+                        if isinstance(st, dict) and st.get("name"):
+                            st_map[st["name"]] = st.get("displayValue", st.get("value"))
+
+                r_tot = ls.get("runs")
+                w_tot = ls.get("wickets")
+                ov_tot = ls.get("overs") or st_map.get("overs") or ""
+                if r_tot is not None:
+                    inn_obj["runs"] = f"{r_tot}/{w_tot}" if (w_tot is not None and int(w_tot) < 10) else str(r_tot)
+                if w_tot is not None:
+                    inn_obj["wickets"] = str(w_tot)
+                if ov_tot != "":
+                    inn_obj["overs"] = str(ov_tot)
+
+                # Build total string cleanly (e.g. "150/5 (20.0 ov)")
+                if inn_obj["runs"]:
+                    inn_obj["total"] = f"{inn_obj['runs']} ({inn_obj['overs']} ov)" if inn_obj["overs"] else inn_obj["runs"]
+                elif ls.get("score"):
+                    inn_obj["total"] = str(ls["score"])
+
+                # Build extras breakdown (b, lb, w, nb, p)
+                ext_tot = str(st_map.get("extras") or "0")
+                ext_parts = []
+                for lbl, k_name in [("b", "byes"), ("lb", "legbyes"), ("w", "wides"), ("nb", "noballs"), ("p", "penalties")]:
+                    try:
+                        val_i = int(float(st_map.get(k_name) or 0))
+                        if val_i > 0:
+                            ext_parts.append(f"{lbl} {val_i}")
+                    except Exception:
+                        pass
+                inn_obj["extras"] = f"{ext_tot} ({', '.join(ext_parts)})" if ext_parts else ext_tot
+
+                # Parse partnerships if provided
+                raw_pships = ls.get("partnerships") or []
+                for ps in raw_pships:
+                    if not isinstance(ps, dict):
+                        continue
+                    end_obj = ps.get("end") or {}
+                    batsmen = ps.get("batsmen") or []
+                    b1_nm = ((batsmen[0].get("athlete") or {}).get("displayName") or "") if len(batsmen) > 0 else ""
+                    b2_nm = ((batsmen[1].get("athlete") or {}).get("displayName") or "") if len(batsmen) > 1 else ""
+                    ps_runs = str(ps.get("runs") or "0")
+                    w_nm = str(ps.get("wicketName") or f"{ps.get('wicketNumber', '')} Wkt").strip()
+                    is_curr = str(ps.get("fowType", "")).lower() in ["end of innings", "not out", "current"]
+                    inn_obj["partnerships"].append({
+                        "wicket": w_nm,
+                        "runs": ps_runs,
+                        "overs": str(end_obj.get("overs") or ps.get("overs") or ""),
+                        "player1": b1_nm,
+                        "player2": b2_nm,
+                        "isCurrent": is_curr,
+                        "summary": f"{ps_runs} runs ({b1_nm} & {b2_nm})" if (b1_nm and b2_nm) else f"{ps_runs} runs"
+                    })
+
+                # Build FOW from dismissed batters paired with ESPN fow scores
+                outs = [b for b in inn_obj["batting"] if not b.get("isNotOut")]
+                raw_fow = ls.get("fow") or []
+                for idx, f_item in enumerate(raw_fow):
+                    if not isinstance(f_item, dict):
+                        continue
+                    w_num = f_item.get("wicketNumber") or (idx + 1)
+                    f_runs = str(f_item.get("runs") or "0")
+                    f_ov = str(f_item.get("wicketOver") or "")
+                    if f_ov in ("0", "0.0", ""):
+                        f_ov = ""
+                    p_nm = outs[idx].get("name", "Batter") if idx < len(outs) else f"Wicket {w_num}"
+                    w_ord = wkt_ordinal[w_num - 1] if isinstance(w_num, int) and 1 <= w_num <= len(wkt_ordinal) else f"{w_num}th"
+                    inn_obj["fow"].append({
+                        "wicket": w_num,
+                        "wicketNumber": w_num,
+                        "wicketLabel": w_ord,
+                        "player": p_nm,
+                        "score": f"{f_runs}-{w_num}",
+                        "runs": f_runs,
+                        "overs": f_ov
+                    })
+
+        # Return sorted by inningsNumber
+        ordered = {}
+        for k in sorted(innings.keys(), key=lambda x: int(x) if x.isdigit() else 99):
+            ordered[k] = innings[k]
+        return ordered
+
     def _process_notes(self, notes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Clean and structure commentary notes, DRS reviews, and milestone events."""
         processed = []
@@ -4499,9 +4814,7 @@ class ESPNClient:
             team_info = r.get("team", {})
             team_id = str(team_info.get("id", ""))
             team_name = team_info.get("displayName", team_info.get("name", "Team"))
-            team_logo = team_info.get("logo", "")
-            if not team_logo and team_info.get("logos"):
-                team_logo = team_info["logos"][0].get("href", "")
+            team_logo = extract_safe_logo(team_info)
 
             playing_xi = []
             playing_ids = set()
@@ -4634,9 +4947,7 @@ class ESPNClient:
                 team_info = sq.get("team", {})
                 team_id = str(team_info.get("id", ""))
                 team_name = team_info.get("displayName", team_info.get("name", "Team"))
-                team_logo = team_info.get("logo", "")
-                if not team_logo and team_info.get("logos"):
-                    team_logo = team_info["logos"][0].get("href", "")
+                team_logo = extract_safe_logo(team_info)
                 athletes = sq.get("athletes", [])
                 p_list = []
                 for ath in athletes:
@@ -4845,19 +5156,21 @@ class ESPNClient:
 
             team = ath.get("team", {})
             pos = ath.get("position", {})
-            bat_style = ath.get("batStyle", [{}])[0].get("description") if ath.get("batStyle") else None
-            bowl_style = ath.get("bowlStyle", [{}])[0].get("description") if ath.get("bowlStyle") else None
+            bat_list = ath.get("batStyle") or []
+            bowl_list = ath.get("bowlStyle") or []
+            bat_style = bat_list[0].get("description") if (bat_list and isinstance(bat_list[0], dict)) else None
+            bowl_style = bowl_list[0].get("description") if (bowl_list and isinstance(bowl_list[0], dict)) else None
 
             profile = {
                 "id": str(ath.get("id", pid)),
                 "name": ath.get("displayName") or ath.get("fullName") or ath.get("shortName") or player_name,
                 "fullName": ath.get("fullName") or ath.get("displayName"),
                 "shortName": ath.get("shortName") or ath.get("displayName"),
-                "headshot": ath.get("headshot", {}).get("href") or f"https://a.espncdn.com/i/headshots/cricket/players/full/{pid}.png",
+                "headshot": (ath.get("headshot") or {}).get("href") or f"https://a.espncdn.com/i/headshots/cricket/players/full/{pid}.png",
                 "team": {
                     "name": team.get("displayName") or team.get("name", ""),
                     "abbr": team.get("abbreviation", ""),
-                    "logo": team.get("logos", [{}])[0].get("href") if team.get("logos") else f"https://a.espncdn.com/i/teamlogos/cricket/500/{team.get('id')}.png" if team.get("id") else "",
+                    "logo": extract_safe_logo(team, team.get("id")),
                     "color": team.get("color", "#059669")
                 },
                 "role": pos.get("name", "Cricket Player"),

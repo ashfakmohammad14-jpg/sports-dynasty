@@ -2,6 +2,7 @@ import time
 import math
 import re
 import html
+import json
 import logging
 import requests
 import urllib3
@@ -1343,6 +1344,40 @@ class ESPNClient:
         except Exception as e:
             logger.error(f"Error enriching with active series: {e}")
 
+        # 3. Enrich any live/active matches that have blank ESPN scores (e.g. Pakistan Domestic Silver League) from CREX
+        try:
+            needs_crex = [m for m in live_list if (not m["competitors"][0].get("score") and not m["competitors"][1].get("score"))]
+            if needs_crex:
+                crex_idx = self._get_crex_home_index()
+                if crex_idx and crex_idx.get("matches"):
+                    for m in live_list[:]:
+                        c0, c1 = m["competitors"][0], m["competitors"][1]
+                        if c0.get("score") or c1.get("score"):
+                            continue
+                        cm = self._match_crex_home_entry(c0.get("name", ""), c1.get("name", ""), c0.get("abbr", ""), c1.get("abbr", ""), crex_idx)
+                        if not cm:
+                            continue
+                        sv_j = cm.get("j_fmt", "")
+                        sv_k = cm.get("k_fmt", "")
+                        if sv_j and self._teams_roughly_match(c0.get("name", ""), cm.get("t1_name", ""), c0.get("abbr", ""), cm.get("t1_short", "")):
+                            c0["score"] = sv_j
+                            if sv_k:
+                                c1["score"] = sv_k
+                        elif sv_j:
+                            c1["score"] = sv_j
+                            if sv_k:
+                                c0["score"] = sv_k
+                        res_txt = cm.get("res", "")
+                        if res_txt:
+                            m["statusText"] = res_txt
+                            m["statusDetail"] = res_txt
+                            if cm.get("is_completed"):
+                                m["state"] = "post"
+                                live_list.remove(m)
+                                recent_list.insert(0, m)
+        except Exception as e:
+            logger.debug(f"CREX live list enrichment skipped: {e}")
+
         # Sort recent matches by date descending (latest match first)
         recent_list.sort(key=lambda m: str(m.get("date", "")), reverse=True)
         # Sort upcoming matches by date ascending (closest upcoming match first)
@@ -1779,6 +1814,28 @@ class ESPNClient:
                         if (not innings_data[inn_k].get("extras") or innings_data[inn_k].get("extras") == "0") and inn_v.get("extras") and inn_v.get("extras") != "0":
                             innings_data[inn_k]["extras"] = inn_v.get("extras")
 
+        # 2.6 Fallback via CREX public scorecard/live feed for Pakistan Domestic / regional leagues
+        # when ESPN summary, rosters, playbyplay, and Cricbuzz all returned empty innings.
+        crex_payload = None
+        crex_recent_overs = None
+        cur_bat_count = sum(len(inn.get("batting", [])) for inn in innings_data.values()) if innings_data else 0
+        if (not innings_data or cur_bat_count == 0) and len(team_names) >= 2:
+            abbr1 = team_abbrs[0] if len(team_abbrs) >= 1 else ""
+            abbr2 = team_abbrs[1] if len(team_abbrs) >= 2 else ""
+            crex_payload = self._fetch_crex_match_payload(team_names[0], team_names[1], abbr1, abbr2)
+            if crex_payload:
+                if crex_payload.get("innings"):
+                    innings_data = crex_payload["innings"]
+                if crex_payload.get("status_text"):
+                    raw_status_summary = crex_payload["status_text"]
+                    raw_status_detail = crex_payload["status_text"]
+                if crex_payload.get("is_completed"):
+                    match_state = "post"
+                if crex_payload.get("recent_overs"):
+                    crex_recent_overs = crex_payload["recent_overs"]
+                if crex_payload.get("crr"):
+                    crr_val = crex_payload["crr"]
+
         # Enrich innings_data dismissals with detailed catch/bowler information from playbyplay
         try:
             url_pbp = f"https://site.web.api.espn.com/apis/site/v2/sports/cricket/{league_id}/playbyplay?event={event_id}&limit=500"
@@ -1844,6 +1901,12 @@ class ESPNClient:
 
         # 4. Extract Live Crease & Ball-by-Ball Summary
         live_crease = self._extract_live_crease(league_id, event_id, header, innings_data)
+        if crex_payload and crex_payload.get("live_crease"):
+            cc = crex_payload["live_crease"]
+            if not live_crease or not live_crease.get("hasLiveCrease") or not live_crease.get("batters"):
+                live_crease = cc
+            elif cc.get("recentDeliveries") and not live_crease.get("recentDeliveries"):
+                live_crease["recentDeliveries"] = cc["recentDeliveries"]
         if (not live_crease or not live_crease.get("hasLiveCrease") or not live_crease.get("batters")):
             if web_crease_data and web_crease_data.get("hasLiveCrease"):
                 live_crease = web_crease_data
@@ -1865,6 +1928,25 @@ class ESPNClient:
             if c.get("score"):
                 c["score"] = re.sub(r',\s*RR:\s*[\d\.]+', '', str(c["score"]), flags=re.I).strip()
 
+        if crex_payload and crex_payload.get("innings"):
+            for inn_v in crex_payload["innings"].values():
+                inn_tn = str(inn_v.get("teamName", "")).strip()
+                inn_tot = str(inn_v.get("total", "")).strip()
+                if not inn_tn or not inn_tot:
+                    continue
+                for c in competitors:
+                    if self._teams_roughly_match(c.get("name", ""), inn_tn, c.get("abbreviation", ""), ""):
+                        cur_sc = str(c.get("score", "")).strip()
+                        if not cur_sc or "ov" not in cur_sc.lower():
+                            c["score"] = inn_tot
+            if crex_payload.get("is_completed") and lead_summary:
+                m_win = re.match(r'^(.+?)\s+won\b', str(lead_summary).strip(), re.I)
+                if m_win:
+                    w_txt = m_win.group(1).strip()
+                    for c in competitors:
+                        if self._teams_roughly_match(c.get("name", ""), w_txt, c.get("abbreviation", ""), ""):
+                            c["isWinner"] = True
+
         # Ensure competitor batting first (1st innings) is at index 0 (Top row)
         if len(competitors) >= 2 and innings_data.get('1'):
             inn1_team = str(innings_data['1'].get('teamName', innings_data['1'].get('team', ''))).strip()
@@ -1882,6 +1964,10 @@ class ESPNClient:
 
         # Process Squads / Rosters (Playing XI and Full Squad)
         squads = self._process_rosters(rosters_raw, full_squads_raw)
+        if crex_payload and crex_payload.get("squads") and (
+            not squads or sum(len(s.get("players", [])) + len(s.get("playingXI", [])) for s in squads) == 0
+        ):
+            squads = crex_payload["squads"]
 
         # Build comprehensive player photo map, captain map, and wicketkeeper map
         player_photo_map = {}
@@ -2036,22 +2122,23 @@ class ESPNClient:
                     if len(candidate_players) > 11:
                         candidate_players = candidate_players[:11]
 
-                    for pl in candidate_players:
-                        pl_name = pl.get("name", "")
-                        if not any(is_same_player(b_name, pl_name) for b_name in batted_names):
-                            clean_n = re.sub(r'\s*\([^\)]*\)', '', pl_name).strip().lower()
-                            hshot = player_photo_map.get(clean_n) or player_photo_map.get(pl_name.lower(), "") or pl.get("headshot", "")
-                            yet_to_bat.append({
-                                "id": str(pl.get("id", "")),
-                                "name": pl_name,
-                                "role": pl.get("role", "Player"),
-                                "captain": pl.get("captain", False),
-                                "wicketKeeper": pl.get("wicketKeeper", False),
-                                "isCaptain": pl.get("captain", False),
-                                "isWicketKeeper": pl.get("wicketKeeper", False),
-                                "headshot": hshot
-                            })
-                    inn["yetToBat"] = yet_to_bat
+                    if candidate_players:
+                        for pl in candidate_players:
+                            pl_name = pl.get("name", "")
+                            if not any(is_same_player(b_name, pl_name) for b_name in batted_names):
+                                clean_n = re.sub(r'\s*\([^\)]*\)', '', pl_name).strip().lower()
+                                hshot = player_photo_map.get(clean_n) or player_photo_map.get(pl_name.lower(), "") or pl.get("headshot", "")
+                                yet_to_bat.append({
+                                    "id": str(pl.get("id", "")),
+                                    "name": pl_name,
+                                    "role": pl.get("role", "Player"),
+                                    "captain": pl.get("captain", False),
+                                    "wicketKeeper": pl.get("wicketKeeper", False),
+                                    "isCaptain": pl.get("captain", False),
+                                    "isWicketKeeper": pl.get("wicketKeeper", False),
+                                    "headshot": hshot
+                                })
+                        inn["yetToBat"] = yet_to_bat
 
         # Process News & Match Coverage
         news_raw = raw.get("news", {})
@@ -2549,13 +2636,18 @@ class ESPNClient:
             "lastUpdated": time.strftime("%Y-%m-%d %H:%M:%S")
         }
 
-        # Fetch detailed Last 3-4 Overs ball-by-ball
-        pbp_raw_items = getattr(self, '_cached_playbyplay_items', None)
+        # Fetch detailed Last 3-4 Overs ball-by-ball (strictly scoped by event_id to prevent cross-match leaks!)
+        cached_pbp = getattr(self, '_cached_playbyplay_items', None)
+        pbp_raw_items = cached_pbp.get("items") if (isinstance(cached_pbp, dict) and str(cached_pbp.get("event_id")) == str(event_id)) else None
         recent_overs = self._fetch_recent_overs(league_id, event_id, items=pbp_raw_items)
         if recent_overs:
             if isinstance(result.get("liveCrease"), dict):
                 result["liveCrease"]["recentOvers"] = recent_overs
             result["recentOvers"] = recent_overs
+        elif crex_recent_overs:
+            if isinstance(result.get("liveCrease"), dict):
+                result["liveCrease"]["recentOvers"] = crex_recent_overs
+            result["recentOvers"] = crex_recent_overs
         
         # Ensure liveCrease.recentDeliveries is synced with the latest deliveries
         if isinstance(result.get("liveCrease"), dict) and recent_overs:
@@ -2780,9 +2872,10 @@ class ESPNClient:
                 pass
 
         if not items:
+            self._cached_playbyplay_items = None
             return {}, {}, []
 
-        self._cached_playbyplay_items = items
+        self._cached_playbyplay_items = {"event_id": str(event_id), "items": items}
 
         innings_dict = {}
         for item in items:
@@ -4765,6 +4858,512 @@ class ESPNClient:
         for k in sorted(innings.keys(), key=lambda x: int(x) if x.isdigit() else 99):
             ordered[k] = innings[k]
         return ordered
+
+    def _normalize_crex_team_tokens(self, name: str, abbr: str = "") -> set:
+        s = str(name or "").lower()
+        s = s.replace("dera murad jamali", "dmj").replace("d.m. jamali", "dmj")
+        s = re.sub(r'[^a-z0-9\s]', ' ', s)
+        tokens = set(t for t in s.split() if t and t not in {"cricket", "team", "club", "xi", "men", "women"})
+        if abbr:
+            a_clean = re.sub(r'[^a-z0-9]', '', str(abbr).lower())
+            if a_clean:
+                tokens.add(a_clean)
+        return tokens
+
+    def _teams_roughly_match(self, n1: str, n2: str, a1: str = "", a2: str = "") -> bool:
+        if not n1 or not n2:
+            return False
+        s1 = re.sub(r'[^a-z0-9]', '', n1.lower().replace("dera murad jamali", "dmj"))
+        s2 = re.sub(r'[^a-z0-9]', '', n2.lower().replace("dera murad jamali", "dmj"))
+        if s1 == s2 or (len(s1) >= 4 and (s1 in s2 or s2 in s1)):
+            return True
+        t1 = self._normalize_crex_team_tokens(n1, a1)
+        t2 = self._normalize_crex_team_tokens(n2, a2)
+        if not t1 or not t2:
+            return False
+        overlap = t1 & t2
+        # Distinct nickname or shared multi-token overlap
+        return len(overlap) >= 2 or any(len(tok) >= 4 for tok in overlap)
+
+    def _get_crex_home_index(self) -> Dict[str, Any]:
+        """Fetch and cache (45s) CREX live/recent match index for domestic fallback."""
+        now = time.time()
+        cached = getattr(self, "_crex_home_cache", None)
+        if isinstance(cached, dict) and (now - cached.get("time", 0)) < 45:
+            return cached.get("data", {})
+
+        res_data: Dict[str, Any] = {"teams": {}, "slugs": {}, "matches": []}
+        try:
+            hdrs = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
+            r = self.session.get("https://crex.com/", timeout=6, headers=hdrs)
+            if r.status_code != 200:
+                return res_data
+            raw_html = html.unescape(r.text).replace("&q;", '"').replace("&a;", "&")
+
+            slug_map: Dict[str, str] = {}
+            for full_u in set(re.findall(r'/cricket-live-score/[A-Za-z0-9\-]+', raw_html)):
+                mf = full_u.rsplit("-", 1)[-1]
+                if mf:
+                    slug_map[mf] = full_u
+            res_data["slugs"] = slug_map
+
+            m_ts = re.search(r'<script[^>]+id="app-root-state"[^>]*>(.*?)</script>', raw_html, re.S)
+            if not m_ts:
+                self._crex_home_cache = {"time": now, "data": res_data}
+                return res_data
+
+            ts = json.loads(m_ts.group(1))
+            teams_map: Dict[str, Dict[str, str]] = {}
+            for k, v in ts.items():
+                if isinstance(v, dict) and isinstance(v.get("t"), list):
+                    for t in v["t"]:
+                        if isinstance(t, dict) and t.get("f_key") and t.get("n"):
+                            teams_map[t["f_key"]] = {"name": t["n"], "short": t.get("sn", "")}
+            res_data["teams"] = teams_map
+
+            def _fmt_crex_score(raw_s: str) -> str:
+                rs = str(raw_s or "").strip()
+                if not rs:
+                    return ""
+                if "(" in rs and "ov" not in rs.lower():
+                    rs = rs.rstrip(")") + " ov)"
+                return rs
+
+            seen_mf = set()
+            for k, v in ts.items():
+                if isinstance(v, dict):
+                    for mk, mv in v.items():
+                        if isinstance(mv, dict) and (mv.get("b") and mv.get("c")) and ("j" in mv or "res" in mv or mk in slug_map):
+                            if mk in seen_mf:
+                                continue
+                            seen_mf.add(mk)
+                            t1_info = teams_map.get(mv.get("b"), {})
+                            t2_info = teams_map.get(mv.get("c"), {})
+                            res_txt = str(mv.get("res") or "").replace("🏆", "").strip()
+                            res_data["matches"].append({
+                                "mf": mk,
+                                "slug": slug_map.get(mk, ""),
+                                "t1_code": mv.get("b", ""),
+                                "t2_code": mv.get("c", ""),
+                                "t1_name": t1_info.get("name", mv.get("b", "")),
+                                "t1_short": t1_info.get("short", ""),
+                                "t2_name": t2_info.get("name", mv.get("c", "")),
+                                "t2_short": t2_info.get("short", ""),
+                                "j_fmt": _fmt_crex_score(mv.get("j", "")),
+                                "k_fmt": _fmt_crex_score(mv.get("k", "")),
+                                "res": res_txt,
+                                "is_completed": bool(res_txt and any(w in res_txt.lower() for w in ["won by", "tied", "draw", "no result", "abandoned"]))
+                            })
+        except Exception as e:
+            logger.debug(f"CREX home index fetch error: {e}")
+
+        self._crex_home_cache = {"time": now, "data": res_data}
+        return res_data
+
+    def _match_crex_home_entry(self, t1: str, t2: str, a1: str, a2: str, crex_idx: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        for cm in crex_idx.get("matches", []):
+            c1n, c2n = cm.get("t1_name", ""), cm.get("t2_name", "")
+            c1a, c2a = cm.get("t1_short", ""), cm.get("t2_short", "")
+            if (self._teams_roughly_match(t1, c1n, a1, c1a) and self._teams_roughly_match(t2, c2n, a2, c2a)) or \
+               (self._teams_roughly_match(t1, c2n, a1, c2a) and self._teams_roughly_match(t2, c1n, a2, c1a)):
+                return cm
+        return None
+
+    @staticmethod
+    def _balls_to_overs_str(balls_val: Any) -> str:
+        try:
+            b = int(float(balls_val))
+            return f"{b // 6}.{b % 6}"
+        except Exception:
+            return "0.0"
+
+    def _fetch_crex_match_payload(self, team1: str, team2: str, abbr1: str = "", abbr2: str = "") -> Optional[Dict[str, Any]]:
+        """Fetch full scorecard, live crease, and ball-by-ball recent overs from CREX public JSON feeds."""
+        try:
+            crex_idx = self._get_crex_home_index()
+            cm = self._match_crex_home_entry(team1, team2, abbr1, abbr2, crex_idx)
+            if not cm:
+                return None
+
+            mf = cm["mf"]
+            slug = cm.get("slug", "")
+            hdrs = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"}
+
+            p_map: Dict[str, str] = {}
+            t_map: Dict[str, Dict[str, str]] = dict(crex_idx.get("teams", {}))
+            sc4 = None
+            sv3 = None
+
+            if slug:
+                for path_suffix in ["/match-scorecard", ""]:
+                    try:
+                        rm = self.session.get(f"https://crex.com{slug}{path_suffix}", timeout=6, headers=hdrs)
+                        if rm.status_code == 200:
+                            raw_m = html.unescape(rm.text).replace("&q;", '"').replace("&a;", "&")
+                            m_ts = re.search(r'<script[^>]+id="app-root-state"[^>]*>(.*?)</script>', raw_m, re.S)
+                            if m_ts:
+                                ts_m = json.loads(m_ts.group(1))
+                                for k2, v2 in ts_m.items():
+                                    if "getHomeMapData" in k2 and isinstance(v2, dict):
+                                        for p in v2.get("p", []):
+                                            if p.get("f_key") and p.get("n"):
+                                                p_map[p["f_key"]] = p["n"]
+                                        for t in v2.get("t", []):
+                                            if t.get("f_key") and t.get("n"):
+                                                t_map[t["f_key"]] = {"name": t["n"], "short": t.get("sn", "")}
+                                    elif "getSC4" in k2 and isinstance(v2, list) and not sc4:
+                                        sc4 = v2
+                                    elif "getSV3" in k2 and isinstance(v2, dict) and not sv3:
+                                        sv3 = v2
+                            if p_map:
+                                break
+                    except Exception:
+                        pass
+
+            # Always pull freshest SC4 & SV3 from goscorer endpoints if missing or live
+            if not sc4 or not cm.get("is_completed"):
+                try:
+                    rsc = self.session.get(f"https://api.goscorer.com/api/v3/getSC4?key={mf}", timeout=5, headers=hdrs)
+                    if rsc.status_code == 200 and rsc.json():
+                        sc4 = rsc.json()
+                except Exception:
+                    pass
+            if not sv3 or not cm.get("is_completed"):
+                try:
+                    rsv = self.session.get(f"https://api.goscorer.com/api/v3/getSV3?key={mf}", timeout=5, headers=hdrs)
+                    if rsv.status_code == 200 and isinstance(rsv.json(), dict):
+                        sv3 = rsv.json()
+                except Exception:
+                    pass
+
+            if not sc4 or not isinstance(sc4, list):
+                return None
+
+            def _p_name(code: str) -> str:
+                return p_map.get(code, code)
+
+            def _t_name(code: str) -> str:
+                return (t_map.get(code) or {}).get("name", code)
+
+            wkt_ordinal = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th"]
+            innings: Dict[str, Dict[str, Any]] = {}
+            squads_map: Dict[str, List[Dict[str, Any]]] = {}
+
+            for idx, inn_raw in enumerate(sc4):
+                if not isinstance(inn_raw, dict):
+                    continue
+                inn_key = str(idx + 1)
+                t_code = inn_raw.get("c", "")
+                t_name = _t_name(t_code)
+
+                # Parse score & overs from d ("150/10(118")
+                d_str = str(inn_raw.get("d") or "")
+                runs_s, wkts_s, balls_i, ov_s = "0", "0", 0, "0.0"
+                m_d = re.match(r'^(\d+)/(\d+)\((\d+)', d_str)
+                if m_d:
+                    runs_s, wkts_s = m_d.group(1), m_d.group(2)
+                    balls_i = int(m_d.group(3))
+                    ov_s = self._balls_to_overs_str(balls_i)
+                runs_display = runs_s if wkts_s == "10" else f"{runs_s}/{wkts_s}"
+                total_fmt = f"{runs_display} ({ov_s} ov)" if ov_s != "0.0" else runs_display
+
+                # Parse extras e ("0.3.2.1.0" -> b, lb, w, nb, p)
+                e_parts = [int(x) if x.isdigit() else 0 for x in str(inn_raw.get("e") or "0.0.0.0.0").split(".")]
+                while len(e_parts) < 5:
+                    e_parts.append(0)
+                ext_sum = sum(e_parts[:5])
+                ext_lbls = [("b", e_parts[0]), ("lb", e_parts[1]), ("w", e_parts[2]), ("nb", e_parts[3]), ("p", e_parts[4])]
+                ext_segs = [f"{lbl} {val}" for lbl, val in ext_lbls if val > 0]
+                extras_str = f"{ext_sum} ({', '.join(ext_segs)})" if ext_segs else str(ext_sum)
+
+                batting_list = []
+                yet_to_bat = []
+                fow_items = []
+                team_players = []
+
+                for b_raw in inn_raw.get("b") or []:
+                    parts = str(b_raw).split("/")
+                    mp = parts[0].split(".")
+                    p_code = mp[0]
+                    pname = _p_name(p_code)
+                    if pname and not any(x["name"] == pname for x in team_players):
+                        team_players.append({"id": p_code, "name": pname, "role": "Player", "headshot": ""})
+
+                    if len(mp) < 3:
+                        if pname and wkts_s != "10" and (len(batting_list) + len(yet_to_bat)) < 11:
+                            yet_to_bat.append({"id": p_code, "name": pname})
+                        continue
+
+                    r_b = mp[1]
+                    bl_b = mp[2]
+                    f4_b = mp[3] if len(mp) > 3 else "0"
+                    f6_b = mp[4] if len(mp) > 4 else "0"
+                    try:
+                        sr_b = round((float(r_b) / float(bl_b)) * 100, 2) if float(bl_b) > 0 else 0.0
+                    except Exception:
+                        sr_b = 0.0
+
+                    is_out = len(mp) >= 9
+                    dism_txt = "not out"
+                    if is_out:
+                        fow_ball = mp[5]
+                        fow_team_runs = mp[6]
+                        d_code = mp[7]
+                        p1_code = mp[8]
+                        p2_code = mp[9] if len(mp) > 9 else ""
+                        p1_n = _p_name(p1_code)
+                        p2_n = _p_name(p2_code) if p2_code else ""
+                        if d_code == "1":
+                            dism_txt = f"b {p1_n}"
+                        elif d_code == "2":
+                            dism_txt = f"c & b {p1_n}" if p1_code == p2_code else (f"c {p2_n} b {p1_n}" if p2_n else f"c sub b {p1_n}")
+                        elif d_code == "4":
+                            dism_txt = f"run out ({p2_n}/{p1_n})" if p2_n else f"run out ({p1_n})"
+                        elif d_code == "5":
+                            dism_txt = f"lbw b {p1_n}"
+                        elif d_code == "8":
+                            dism_txt = f"st †{p2_n} b {p1_n}" if p2_n else f"st b {p1_n}"
+                        else:
+                            dism_txt = f"out b {p1_n}" if p1_n else "out"
+
+                        fow_ov = self._balls_to_overs_str(fow_ball)
+                        try:
+                            fow_sort_b = int(fow_ball)
+                        except Exception:
+                            fow_sort_b = 999
+                        fow_items.append((fow_sort_b, pname, str(fow_team_runs), fow_ov))
+
+                    batting_list.append({
+                        "id": p_code,
+                        "name": pname,
+                        "dismissal": dism_txt,
+                        "isNotOut": not is_out,
+                        "runs": r_b,
+                        "balls": bl_b,
+                        "fours": f4_b,
+                        "sixes": f6_b,
+                        "strikeRate": sr_b,
+                        "href": ""
+                    })
+
+                fow_list = []
+                for f_idx, (_, fnm, f_sc, f_ov) in enumerate(sorted(fow_items, key=lambda x: x[0])):
+                    w_n = f_idx + 1
+                    w_ord = wkt_ordinal[w_n - 1] if w_n <= len(wkt_ordinal) else f"{w_n}th"
+                    fow_list.append({
+                        "wicket": w_n,
+                        "wicketNumber": w_n,
+                        "wicketLabel": w_ord,
+                        "player": fnm,
+                        "score": f"{f_sc}-{w_n}",
+                        "runs": f_sc,
+                        "overs": f_ov
+                    })
+
+                bowling_list = []
+                for a_raw in inn_raw.get("a") or []:
+                    ap = str(a_raw).split(".")
+                    if len(ap) < 5:
+                        continue
+                    bw_code, bw_runs, bw_balls, bw_maid, bw_wkts = ap[0], ap[1], ap[2], ap[3], ap[4]
+                    bw_ov = self._balls_to_overs_str(bw_balls)
+                    bw_econ = compute_economy_rate(bw_ov, bw_runs)
+                    bowling_list.append({
+                        "id": bw_code,
+                        "name": _p_name(bw_code),
+                        "overs": bw_ov,
+                        "maidens": bw_maid,
+                        "runs": bw_runs,
+                        "wickets": bw_wkts,
+                        "economy": bw_econ,
+                        "nbw": "",
+                        "href": ""
+                    })
+
+                pships_list = []
+                for ps_idx, ps_raw in enumerate(inn_raw.get("p") or []):
+                    pp = str(ps_raw).split(".")
+                    if len(pp) >= 8:
+                        p1n, p2n = _p_name(pp[0]), _p_name(pp[3])
+                        try:
+                            tot_ps_r = int(pp[1]) + int(pp[4])
+                        except Exception:
+                            tot_ps_r = int(pp[6]) if pp[6].isdigit() else 0
+                        w_ord = wkt_ordinal[ps_idx] if ps_idx < len(wkt_ordinal) else f"{ps_idx+1}th"
+                        pships_list.append({
+                            "wicket": w_ord,
+                            "wicketNumber": ps_idx + 1,
+                            "runs": str(tot_ps_r),
+                            "overs": "",
+                            "player1": p1n,
+                            "player1Runs": pp[1],
+                            "player2": p2n,
+                            "player2Runs": pp[4],
+                            "isCurrent": False,
+                            "summary": f"{tot_ps_r} runs ({p1n} & {p2n})"
+                        })
+
+                innings[inn_key] = {
+                    "inningsNumber": inn_key,
+                    "teamName": t_name,
+                    "runs": runs_display,
+                    "wickets": wkts_s,
+                    "overs": ov_s,
+                    "extras": extras_str,
+                    "total": total_fmt,
+                    "batting": batting_list,
+                    "bowling": bowling_list,
+                    "yetToBat": yet_to_bat,
+                    "fow": fow_list,
+                    "partnerships": pships_list
+                }
+                if t_name and team_players:
+                    squads_map[t_name] = team_players
+
+            # Parse recentOvers + live_crease + status from sv3
+            recent_overs = []
+            recent_deliveries = []
+            live_crease = None
+            status_text = cm.get("res", "")
+            is_completed = cm.get("is_completed", False)
+            crr_out = ""
+
+            if isinstance(sv3, dict) and sv3:
+                if sv3.get("B"):
+                    status_text = str(sv3["B"]).replace("🏆", "").strip()
+                    if any(w in status_text.lower() for w in ["won by", "tied", "draw", "no result"]):
+                        is_completed = True
+
+                # Parse recent balls (rb) - CREX 'o' is already 1-based over number
+                for o_idx, rb_item in enumerate(sv3.get("rb") or []):
+                    if not isinstance(rb_item, dict):
+                        continue
+                    ov_num = max(1, int(rb_item.get("o", 1)))
+                    balls_out = []
+                    for b_i, b_obj in enumerate(rb_item.get("b") or []):
+                        sym = str(b_obj.get("u") or "0").strip()
+                        r_i = int(sym) if sym.isdigit() else 0
+                        is_w = (sym.upper() == "W" or "W" in sym.upper() and "WD" not in sym.upper())
+                        balls_out.append({
+                            "ballNumber": b_i + 1,
+                            "actual": float(f"{ov_num - 1}.{b_i + 1}"),
+                            "symbol": sym,
+                            "runs": r_i,
+                            "isWicket": is_w,
+                            "shortText": f"Over {ov_num}.{b_i+1}",
+                            "text": ""
+                        })
+                    recent_overs.append({
+                        "overNumber": ov_num,
+                        "bowler": "",
+                        "balls": balls_out,
+                        "totalRuns": rb_item.get("r", 0),
+                        "totalWickets": sum(1 for x in balls_out if x["isWicket"]),
+                        "summary": f"{rb_item.get('r', 0)} runs"
+                    })
+                    if o_idx > 0:
+                        recent_deliveries.append("|")
+                    recent_deliveries.extend([b["symbol"] for b in balls_out])
+
+                # Live batters/bowler from x, y, z
+                batters_lc = []
+                for idx_b, b_key in enumerate(["x", "y"]):
+                    b_raw = str(sv3.get(b_key) or "").strip()
+                    bp = b_raw.split(".")
+                    if len(bp) >= 3 and bp[0]:
+                        r_v, bl_v = bp[1], bp[2]
+                        f4_v = bp[5] if len(bp) > 5 else "0"
+                        f6_v = bp[6] if len(bp) > 6 else "0"
+                        try:
+                            sr_v = round((float(r_v) / float(bl_v)) * 100, 2) if float(bl_v) > 0 else 0.0
+                        except Exception:
+                            sr_v = 0.0
+                        batters_lc.append({
+                            "id": bp[0],
+                            "name": _p_name(bp[0]),
+                            "isStriker": (idx_b == 0),
+                            "runs": r_v,
+                            "balls": bl_v,
+                            "fours": f4_v,
+                            "sixes": f6_v,
+                            "strikeRate": str(sr_v)
+                        })
+
+                bowler_lc = None
+                z_raw = str(sv3.get("z") or "").strip()
+                zp = z_raw.split(".")
+                if len(zp) >= 4 and zp[0]:
+                    z_ov = self._balls_to_overs_str(zp[2])
+                    bowler_lc = {
+                        "id": zp[0],
+                        "name": _p_name(zp[0]),
+                        "overs": z_ov,
+                        "maidens": "0",
+                        "runs": zp[1],
+                        "wickets": zp[3],
+                        "economy": compute_economy_rate(z_ov, zp[1])
+                    }
+
+                # Compute CRR from last innings
+                if innings:
+                    last_k = str(max(int(k) for k in innings.keys()))
+                    last_inn = innings[last_k]
+                    try:
+                        ov_f = float(last_inn.get("overs", "0") or 0)
+                        ov_whole = int(ov_f)
+                        ov_rem = round((ov_f - ov_whole) * 10)
+                        tot_balls = ov_whole * 6 + ov_rem
+                        tot_r = int(re.match(r'^(\d+)', str(last_inn.get("runs", "0"))).group(1))
+                        if tot_balls > 0:
+                            crr_out = f"{(tot_r * 6.0 / tot_balls):.2f}"
+                    except Exception:
+                        pass
+
+                pship_sv = str(sv3.get("s") or "").strip()
+                pship_fmt = ""
+                if "." in pship_sv:
+                    sp = pship_sv.replace("*", "").split(".")
+                    if len(sp) >= 2:
+                        pship_fmt = f"{sp[0]} runs ({sp[1]}b)"
+
+                if batters_lc or bowler_lc or recent_deliveries:
+                    live_crease = {
+                        "hasLiveCrease": bool(batters_lc or bowler_lc),
+                        "batters": batters_lc,
+                        "activeBowler": bowler_lc,
+                        "partnerBowler": None,
+                        "partnership": pship_fmt,
+                        "lastWicket": "",
+                        "fowList": innings.get(str(len(innings)), {}).get("fow", []) if innings else [],
+                        "recentDeliveries": recent_deliveries,
+                        "recentOvers": recent_overs,
+                        "crr": crr_out
+                    }
+
+            squads_out = [
+                {
+                    "teamId": "",
+                    "teamName": tn,
+                    "teamLogo": "",
+                    "playingXI": plist[:11],
+                    "players": plist[:11],
+                    "bench": plist[11:]
+                }
+                for tn, plist in squads_map.items()
+            ]
+
+            return {
+                "innings": innings,
+                "status_text": status_text,
+                "is_completed": is_completed,
+                "recent_overs": recent_overs,
+                "live_crease": live_crease,
+                "squads": squads_out,
+                "crr": crr_out
+            }
+        except Exception as e:
+            logger.debug(f"CREX scorecard fallback error: {e}")
+            return None
 
     def _process_notes(self, notes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Clean and structure commentary notes, DRS reviews, and milestone events."""
